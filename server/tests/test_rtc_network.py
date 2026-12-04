@@ -31,9 +31,14 @@ async def test_answer_candidates_use_only_the_configured_ports(restore_aioice):
     server = SmallWebRTCConnection()
     try:
         await server.initialize(sdp=browser.localDescription.sdp, type="offer")
-        ports = candidate_ports(server.get_answer()["sdp"])
+        sdp = server.get_answer()["sdp"]
+        ports = candidate_ports(sdp)
         assert ports, "应答里应有候选地址"
         assert all(41230 <= p <= 41239 for p in ports), ports
+        announced = announce_public_ip(sdp, "203.0.113.7")
+        hosts = re.findall(r"^a=candidate:\S+ \d+ udp \d+ (\S+) \d+ typ host", announced, re.M)
+        assert hosts and all(h == "203.0.113.7" or ":" in h for h in hosts), hosts
+        assert candidate_ports(announced) == ports
     finally:
         await server.disconnect()
         await browser.close()

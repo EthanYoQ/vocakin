@@ -123,7 +123,7 @@ remote "构建镜像并启动容器，等 /api/health 返回 200" <<EOF
 mkdir -p "\$REMOTE/data"
 chown $APP_UID:$APP_UID "\$REMOTE/data"
 cd "\$REMOTE/app"
-VOCAKIN_HOME="\$REMOTE" docker compose -f deploy/docker-compose.yml up -d --build --remove-orphans
+VOCAKIN_HOME="\$REMOTE" docker compose -f deploy/docker-compose.yml up -d --build
 for i in \$(seq 1 45); do
   if curl -fsS http://127.0.0.1:8770/api/health >/dev/null 2>&1; then echo "应用已就绪"; exit 0; fi
   sleep 2

@@ -130,12 +130,15 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
     try {
       // 先预检，让"没配 key""今天时间用完"这类原因用中文显示，而不是 WebRTC 握手失败
       await api("/api/session/preflight");
+      // 先单独要一次麦克风权限再计时，孩子慢慢点"允许"不会被误判成直连失败
+      const permission = await navigator.mediaDevices.getUserMedia({ audio: true });
+      permission.getTracks().forEach((t) => t.stop());
       const direct = directClient();
       await switchClient(direct);
-      // 先拿到麦克风权限再计时，孩子慢慢点"允许"不会被误判成直连失败
-      await direct.initDevices();
       const used = await connectWithFallback({
+        // 直连的麦克风初始化要从 c.daily.co 下载脚本，放进计时里：下载失败或卡住也改走备用线路
         direct: async () => {
+          await direct.initDevices();
           await direct.connect({ webrtcRequestParams: { endpoint: "/api/offer" } });
         },
         relay: async () => {
@@ -280,6 +283,9 @@ function HoldButton(props: {
 // 两条线路都没连上时，再问一次预检：多半是网络问题，但也可能刚好用完时间或 key 被改了
 async function startFailureText(e: unknown): Promise<string> {
   if (e instanceof ApiError) return e.message;
+  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "NotFoundError")) {
+    return "需要麦克风才能聊天，请允许浏览器使用麦克风后再试";
+  }
   try {
     await api("/api/session/preflight");
     return `语音连接没有建立起来，请检查网络后再试（${errorText(e)}）`;

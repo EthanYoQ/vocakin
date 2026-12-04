@@ -6,6 +6,9 @@
 # - HTTP 与 WebSocket 由 uvicorn 只监听 127.0.0.1:8770，外部只能经宿主机 nginx 访问。
 # VOCAKIN_HOME 是服务器上的部署根目录，放 .env 和 data/，默认 /opt/vocakin。
 
+# 固定项目名：默认会取目录名 deploy，可能与同机其他项目撞名
+name: vocakin
+
 services:
   vocakin:
     build:
