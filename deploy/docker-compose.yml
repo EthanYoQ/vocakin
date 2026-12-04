@@ -1,0 +1,34 @@
+# 服务器上由 deploy/deploy.sh 调用：docker compose -f deploy/docker-compose.yml up -d --build
+#
+# 用 host 网络而不是端口映射：
+# - WebRTC 的 UDP 端口（VOCAKIN_RTC_PORT_MIN/MAX）直接绑在宿主机上，不用为 101 个端口各起一个 docker-proxy，
+#   也不多一层 NAT，应答里的候选端口就是公网可达的端口；
+# - HTTP 与 WebSocket 由 uvicorn 只监听 127.0.0.1:8770，外部只能经宿主机 nginx 访问。
+# VOCAKIN_HOME 是服务器上的部署根目录，放 .env 和 data/，默认 /opt/vocakin。
+
+services:
+  vocakin:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: vocakin:latest
+    network_mode: host
+    command: ["python", "-m", "vocakin", "--host", "127.0.0.1", "--port", "8770"]
+    env_file: ${VOCAKIN_HOME:-/opt/vocakin}/.env
+    environment:
+      VOCAKIN_DATA_DIR: /data
+    volumes:
+      - ${VOCAKIN_HOME:-/opt/vocakin}/data:/data
+    mem_limit: 700m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8770/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
