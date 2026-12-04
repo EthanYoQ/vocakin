@@ -4,7 +4,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from vocakin.instructions import NO_MEMORIES, build_instructions
-from vocakin.models import Child, Session
+from vocakin.learning.progress import load_micro_skills
+from vocakin.models import Child, PlacementGoal, Session, SessionBrief, SkillGoal
 from vocakin.personas import personas
 from vocakin.usage import remaining_seconds_today
 
@@ -18,27 +19,45 @@ def make_child(**overrides) -> Child:
     return Child(**{**base, **overrides})
 
 
+CATALOG = load_micro_skills()
+
+
+def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=()) -> SessionBrief:
+    return SessionBrief(goal=goal, memories=tuple(memories), hook=hook, resume=tuple(resume))
+
+
 def test_build_instructions_fills_every_placeholder():
-    text = build_instructions(make_child(), personas()["kai"], [], "Tell one story about school.")
+    text = build_instructions(make_child(), personas()["kai"], brief(), CATALOG)
     assert "{{" not in text
     assert "Your name is Beep." in text
     assert "12-year-old boy" in text
     assert "You are Kai" not in text
     assert "Kiki" in text and "grade 4" in text and "level is L2" in text
     assert NO_MEMORIES in text
-    assert "Today's small goal: Tell one story about school." in text
+    assert "Today's small goal: help the child say things like \"We went to the park.\"" in text
+    assert "Every reply is at most two short sentences" in text
 
 
 def test_build_instructions_lists_memories_and_falls_back_to_default_name():
     child = make_child(persona_name=None)
-    text = build_instructions(child, personas()["pip"], ["Has a show on Friday"], "g")
+    text = build_instructions(child, personas()["pip"], brief(["Has a show on Friday"], hook="How was the show?"),
+                              CATALOG)
     assert "Your name is Pip." in text
     assert "- Has a show on Friday" in text
+    assert "Your question from last time: How was the show?" in text
+
+
+def test_build_instructions_placement_hides_level_and_resume_carries_last_lines():
+    text = build_instructions(make_child(), personas()["pip"],
+                              brief(goal=PlacementGoal(), resume=[("child", "We have a show"), ("companion", "Cool!")]),
+                              CATALOG)
+    assert "level is not known yet" in text and "Never say this is a test" in text
+    assert "Child: We have a show\nYou: Cool!" in text and "Do not greet again" in text
 
 
 def test_build_instructions_rejects_unknown_placeholder():
     with pytest.raises(KeyError):
-        build_instructions(make_child(), personas()["pip"], [], "g", template="{{nope}}")
+        build_instructions(make_child(), personas()["pip"], brief(), CATALOG, template="{{nope}}")
 
 
 def at(hour: int, minute: int = 0, day: int = 4) -> datetime:

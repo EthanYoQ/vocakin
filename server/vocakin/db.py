@@ -213,7 +213,8 @@ class Database:
 
     def _username_taken(self, username: str, *, except_child: int | None = None) -> bool:
         parent = _one(self._conn, "SELECT 1 FROM parents WHERE username = ?", (username,))
-        child = _one(self._conn, 
+        child = _one(
+            self._conn,
             "SELECT 1 FROM children WHERE username = ? AND id IS NOT ?", (username, except_child)
         )
         return bool(parent or child)
@@ -265,7 +266,8 @@ class Database:
         return _row_to(Child, row) if row else None
 
     def get_child_of_parent(self, parent_id: int, child_id: int) -> Child | None:
-        row = _one(self._conn, 
+        row = _one(
+            self._conn,
             "SELECT * FROM children WHERE id = ? AND parent_id = ?", (child_id, parent_id)
         )
         return _row_to(Child, row) if row else None
@@ -335,7 +337,8 @@ class Database:
         return [_session(r) for r in rows]
 
     def latest_ended_session(self, child_id: int) -> Session | None:
-        row = _one(self._conn, 
+        row = _one(
+            self._conn,
             "SELECT * FROM sessions WHERE child_id = ? AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1",
             (child_id,),
         )
@@ -366,7 +369,8 @@ class Database:
         )
 
     def lookup_token(self, token_hash: str) -> tuple[Role, int] | None:
-        row = _one(self._conn, 
+        row = _one(
+            self._conn,
             "SELECT role, user_id, expires_at FROM auth_tokens WHERE token_hash = ?", (token_hash,)
         )
         if not row or _dt(row["expires_at"]) < now_utc():
@@ -387,14 +391,16 @@ class Database:
         return [r[0] for r in rows]
 
     def next_retry_at(self) -> datetime | None:
-        row = _one(self._conn, 
+        row = _one(
+            self._conn,
             """SELECT MIN(t) FROM (SELECT retry_at AS t FROM session_analysis WHERE status = 'retry'
                                    UNION ALL SELECT retry_at FROM pending_memory_ops)"""
         )
         return _dt(row[0])
 
     def oldest_unsettled_session(self, child_id: int) -> UnsettledSession | None:
-        row = _one(self._conn, 
+        row = _one(
+            self._conn,
             f"""SELECT s.*, a.attempts AS a_attempts, a.retry_at AS a_retry_at
                 FROM sessions s LEFT JOIN session_analysis a ON a.session_id = s.id
                 WHERE s.child_id = ? AND {_UNSETTLED} ORDER BY s.id LIMIT 1""",
@@ -404,10 +410,12 @@ class Database:
             return None
         return UnsettledSession(_session(row), row["a_attempts"] or 0, _dt(row["a_retry_at"]))
 
+    def has_pending_memory_ops(self, child_id: int) -> bool:
+        return _one(self._conn, "SELECT 1 FROM pending_memory_ops WHERE child_id = ? LIMIT 1", (child_id,)) is not None
+
     def child_is_settled(self, child_id: int) -> bool:
-        return self.oldest_unsettled_session(child_id) is None and not _one(self._conn, 
-            "SELECT 1 FROM pending_memory_ops WHERE child_id = ? LIMIT 1", (child_id,)
-        )
+        """这个孩子的会话都分析完了，记忆也都写进了 mem0。"""
+        return self.oldest_unsettled_session(child_id) is None and not self.has_pending_memory_ops(child_id)
 
     def record_attempt(self, session_id: int, child_id: int, error: str, retry_at: datetime, now: datetime) -> None:
         """记一次分析失败。只记错误类别，不记转写。终态行不会被改回 retry。"""

@@ -17,11 +17,14 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .db import Database, now_utc
-from .instructions import build_instructions
+from .instructions import build_instructions, opening_message
 from .keycheck import check_key
+from .learning import LearningLoop
+from .learning.progress import load_micro_skills
+from .learning_api import learning_router
 from .usage import remaining_seconds_today, start_of_day
 from .voice.session import OneSessionPerChild, SessionPlan, run_session
-from .models import Child, Level, Parent, Persona, Provider, Role, TurnMode
+from .models import Child, Level, LevelSource, Parent, Persona, Provider, Role, SessionBrief, TurnMode
 from .personas import personas
 from .security import (
     KeyCipher,
@@ -31,10 +34,6 @@ from .security import (
     new_session_token,
     verify_password,
 )
-
-
-# S4 接入练习后分析前，微目标先用固定值
-DEFAULT_GOAL = "Get the child to tell you one small thing that happened today, in their own words."
 
 
 class LoginBody(BaseModel):
@@ -47,7 +46,7 @@ class ChildCreate(BaseModel):
     grade: str = Field(min_length=1, max_length=16)
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=6, max_length=256)
-    level: Level = "L1"
+    level: Level | None = None  # 不填就在第一次聊天时定级
     daily_minutes_limit: int = Field(default=config.DEFAULT_DAILY_MINUTES, ge=1, le=240)
     turn_mode: TurnMode = "natural"
 
@@ -80,6 +79,7 @@ class ChildView(BaseModel):
     grade: str
     username: str
     level: Level
+    level_source: LevelSource
     persona_id: str | None
     persona_name: str | None
     provider: Provider
@@ -100,27 +100,31 @@ def persona_view(p: Persona) -> PersonaView:
                        suitable_levels=list(p.suitable_levels))
 
 
-def create_app(settings: config.Settings) -> FastAPI:
+def create_app(settings: config.Settings, *, learning: LearningLoop | None = None) -> FastAPI:
     db = Database(settings.db_path)
     db.close_dangling_sessions()
     cipher = KeyCipher(settings.secret_key)
+    learning = learning or LearningLoop(db, cipher, settings.data_dir)
     if settings.admin_username and settings.admin_password:
         if not db.get_parent_by_username(settings.admin_username):
             db.ensure_parent(settings.admin_username, hash_password(settings.admin_password))
 
     webrtc = SmallWebRTCRequestHandler()
     pc_owners: dict[str, int] = {}
-    live_sessions = OneSessionPerChild()
+    live_sessions = OneSessionPerChild(on_release=learning.wake)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        await learning.start()
         yield
+        await learning.stop()
         await webrtc.close()
 
     app = FastAPI(title="VocaKin", lifespan=lifespan)
     app.state.db = db
     app.state.cipher = cipher
     app.state.settings = settings
+    app.state.learning = learning
 
     def key_last4(child: Child) -> str | None:
         # 主密钥换过就解不开，按"未配置"显示，让家长能重新填写
@@ -135,7 +139,7 @@ def create_app(settings: config.Settings) -> FastAPI:
         last4 = key_last4(child)
         return ChildView(
             id=child.id, nickname=child.nickname, grade=child.grade, username=child.username,
-            level=child.level, persona_id=child.persona_id, persona_name=child.persona_name,
+            level=child.level, level_source=child.level_source, persona_id=child.persona_id, persona_name=child.persona_name,
             provider=child.provider, api_key_last4=last4,
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode,
         )
@@ -218,8 +222,9 @@ def create_app(settings: config.Settings) -> FastAPI:
         try:
             child = db.create_child(
                 parent.id, nickname=body.nickname, grade=body.grade, username=body.username,
-                password_hash=hash_password(body.password), level=body.level,
+                password_hash=hash_password(body.password), level=body.level or "L1",
                 daily_minutes_limit=body.daily_minutes_limit, turn_mode=body.turn_mode,
+                level_source="parent" if body.level else "default",
             )
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
@@ -230,6 +235,8 @@ def create_app(settings: config.Settings) -> FastAPI:
         changes = body.model_dump(exclude_none=True)
         if "password" in changes:
             changes["password_hash"] = hash_password(changes.pop("password"))
+        if "level" in changes:
+            changes["level_source"] = "parent"
         try:
             return child_view(db.update_child(child.id, **changes))
         except ValueError as e:
@@ -260,6 +267,8 @@ def create_app(settings: config.Settings) -> FastAPI:
         updated = db.update_child(child.id, persona_id=body.persona_id, persona_name=body.persona_name.strip())
         return child_view(updated)
 
+    app.include_router(learning_router(learning, require_child, owned_child))
+
     # 语音会话
 
     def remaining_seconds(child: Child) -> int:
@@ -268,8 +277,8 @@ def create_app(settings: config.Settings) -> FastAPI:
         return remaining_seconds_today(db.sessions_since(child.id, since), child.daily_minutes_limit,
                                        now, config.CHILD_TIMEZONE)
 
-    def plan_session(child: Child) -> SessionPlan:
-        """开会话前的全部检查，失败时给孩子看得懂的中文原因。"""
+    def check_can_start(child: Child) -> tuple[Persona, str, int]:
+        """开会话前的全部检查，失败时给孩子看得懂的中文原因。不碰 mem0，不发网络请求。"""
         persona = personas().get(child.persona_id or "")
         if not persona:
             raise HTTPException(409, "还没有选伙伴，先去选一个吧")
@@ -282,17 +291,22 @@ def create_app(settings: config.Settings) -> FastAPI:
             api_key = cipher.decrypt(child.api_key_encrypted)
         except InvalidToken as e:
             raise HTTPException(409, "保存的 API key 无法解密，请让家长重新填写") from e
+        return persona, api_key, left
+
+    def plan_session(child: Child, brief: SessionBrief) -> SessionPlan:
+        persona, api_key, left = check_can_start(child)
         voice = persona.voice_openai if child.provider == "openai" else persona.voice_gemini
         return SessionPlan(
             child_id=child.id, provider=child.provider, api_key=api_key,
-            instructions=build_instructions(child, persona, memories=[], goal=DEFAULT_GOAL),
+            instructions=build_instructions(child, persona, brief, load_micro_skills()),
             voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
+            goal=brief.goal, opening=opening_message(brief),
         )
 
     @app.get("/api/session/preflight")
     def preflight(child: Annotated[Child, Depends(require_child)]) -> dict:
-        plan_session(child)
-        return {"ok": True, "remaining_seconds": remaining_seconds(child)}
+        _, _, left = check_can_start(child)
+        return {"ok": True, "remaining_seconds": left}
 
     @app.get("/api/me/usage")
     def usage(child: Annotated[Child, Depends(require_child)]) -> dict:
@@ -327,8 +341,8 @@ def create_app(settings: config.Settings) -> FastAPI:
             return await negotiate(request, child)
 
         async with live_sessions.claim(child.id) as handle:
-            # 旧会话已结束并落库，这时算的剩余时长才包含它
-            plan = plan_session(child)
+            # 旧会话已结束并落库，这时算的剩余时长和"是否已结清"才准
+            plan = plan_session(child, await learning.brief(child))
 
             async def supervised(connection) -> None:
                 try:

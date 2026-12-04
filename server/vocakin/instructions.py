@@ -1,11 +1,11 @@
 """伙伴系统指令渲染与按钮指令。"""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping
 from typing import Literal
 
 from .config import COMPANION_PROMPT_PATH
-from .models import Child, Persona
+from .models import Child, Goal, MicroSkill, Persona, PlacementGoal, ReviewGoal, SessionBrief, SkillGoal, SkillId
 
 HelpKind = Literal["slower", "simpler", "start_for_me"]
 
@@ -19,9 +19,15 @@ THINK_STOP_MESSAGE = "[The child is ready to talk again. Listen.]"
 THINK_REPLY_MESSAGE = "[The child finished thinking. Reply to what they just said.]"
 WRAP_UP_MESSAGE = (
     "[Time is almost up for today. In one or two sentences, warmly wrap up the chat, "
-    "praise one thing the child said, and say goodbye until tomorrow.]"
+    "praise one thing the child said, and leave one small question about their own story for next time.]"
 )
 OPENING_MESSAGE = "[The child just joined. Greet them by name in one short sentence and ask one easy question.]"
+OPENING_WITH_MEMORIES = ("[The child just joined. Greet them by name in a few words and ask one short question "
+                         "about something you remember from last time.]")
+OPENING_PLACEMENT = ("[The child just joined. This is your first chat. Greet them by name and say your name in one "
+                     "short sentence, then ask one very easy question.]")
+OPENING_RESUME = "[The connection is back. Do not greet again. In one short sentence, pick up where you left off.]"
+PLACEMENT_LEVEL = "not known yet (start very simple)"
 
 NO_MEMORIES = "This is a fresh chat. You do not remember anything about the child yet."
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
@@ -37,17 +43,56 @@ def _render(template: str, values: dict[str, str]) -> str:
     return _PLACEHOLDER.sub(sub, template)
 
 
+def goal_directive(goal: Goal, catalog: Mapping[SkillId, MicroSkill]) -> str:
+    """今天的微目标渲染成伙伴能照做的话。微目标只影响伙伴怎么提问，不打断孩子想聊的话题。"""
+    match goal:
+        case PlacementGoal():
+            return ("This is your first chat with the child. Chat like a new friend. Start with very easy questions "
+                    "(yes or no, this or that). If the child answers easily, ask a little harder ones: what happened, "
+                    "why, how it ended. Never say this is a test or a level check.")
+        case ReviewGoal(expression=expression):
+            return (f'A few days ago the child learned to say "{expression}". Give them a natural chance to use it '
+                    "again in a new topic. Do not say it first. If they use it, just keep chatting.")
+        case SkillGoal(skill_id):
+            skill = catalog[skill_id]
+            return (f'help the child say things like "{skill.example}". How: {skill.opportunity_en} '
+                    "Weave it into whatever the child wants to talk about. Never turn it into a drill and never "
+                    "mention the goal.")
+
+
+def opening_message(brief: SessionBrief) -> str:
+    if brief.resume:
+        return OPENING_RESUME
+    if brief.hook:
+        return (f"[The child just joined. Greet them by name in a few words, then ask your question from last time: "
+                f'"{brief.hook}"]')
+    if brief.placement:
+        return OPENING_PLACEMENT
+    return OPENING_WITH_MEMORIES if brief.memories else OPENING_MESSAGE
+
+
+def _continuation(brief: SessionBrief) -> str:
+    if not brief.resume:
+        return ""
+    lines = "\n".join(f"{'Child' if speaker == 'child' else 'You'}: {text}" for speaker, text in brief.resume)
+    return ("You were chatting with the child a moment ago and the connection dropped. The last lines were:\n"
+            f"{lines}\nContinue from there. Do not greet again.")
+
+
 def build_instructions(
-    child: Child, persona: Persona, memories: Sequence[str], goal: str, template: str | None = None
+    child: Child, persona: Persona, brief: SessionBrief, catalog: Mapping[SkillId, MicroSkill],
+    template: str | None = None,
 ) -> str:
-    """把孩子档案、角色、记忆、微目标填进伙伴指令模板。发给模型的只有昵称，不带真名。"""
+    """把孩子档案、角色、记忆、悬念、微目标填进伙伴指令模板。发给模型的只有昵称，不带真名。"""
     if template is None:
         template = COMPANION_PROMPT_PATH.read_text(encoding="utf-8")
     memory_text = (
-        "Things you remember about the child:\n" + "\n".join(f"- {m}" for m in memories)
-        if memories
+        "Things you remember about the child:\n" + "\n".join(f"- {m}" for m in brief.memories)
+        if brief.memories
         else NO_MEMORIES
     )
+    if brief.hook:
+        memory_text += f"\nYour question from last time: {brief.hook}"
     return _render(
         template,
         {
@@ -55,8 +100,9 @@ def build_instructions(
             "persona_prompt": persona.persona_prompt,
             "child_nickname": child.nickname,
             "child_grade": child.grade,
-            "child_level": child.level,
+            "child_level": PLACEMENT_LEVEL if brief.placement else child.level,
             "memories": memory_text,
-            "goal": goal,
+            "continuation": _continuation(brief),
+            "goal": goal_directive(brief.goal, catalog),
         },
     )

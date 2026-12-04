@@ -1,6 +1,7 @@
 """一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -19,8 +20,8 @@ from pipecat.workers.runner import WorkerRunner
 
 from .. import config
 from ..db import Database, now_utc
-from ..instructions import HELP_MESSAGES, OPENING_MESSAGE, WRAP_UP_MESSAGE
-from ..models import Provider, TurnMode
+from ..instructions import HELP_MESSAGES, WRAP_UP_MESSAGE
+from ..models import Goal, Provider, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import build_voice_setup
 from .think import HoldOutputGate, HoldSilenceGate, ThinkHold
@@ -43,6 +44,8 @@ class SessionPlan:
     voice: str
     turn_mode: TurnMode
     remaining_seconds: int
+    goal: Goal
+    opening: str  # 开场时追加给模型的那条说明：接上次的悬念、接着聊，或普通问候
 
 
 class SessionHandle:
@@ -66,9 +69,10 @@ class OneSessionPerChild:
 
     STOP_TIMEOUT_SECONDS = 5
 
-    def __init__(self):
+    def __init__(self, on_release: Callable[[], None] = lambda: None):
         self._locks: dict[int, asyncio.Lock] = {}
         self._live: dict[int, SessionHandle] = {}
+        self._on_release = on_release
 
     @asynccontextmanager
     async def claim(self, child_id: int):
@@ -92,8 +96,10 @@ class OneSessionPerChild:
                 self._live[child_id] = handle
 
     def release(self, child_id: int, handle: SessionHandle) -> None:
+        """会话结束落库后调用。被顶替的会话已不在 _live 里，也要通知，所以回调放在判断外面。"""
         if self._live.get(child_id) is handle:
             del self._live[child_id]
+        self._on_release()
 
 
 def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame | None:
@@ -125,6 +131,7 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
 async def _run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database,
                        handle: SessionHandle) -> None:
     session = db.start_session(plan.child_id, now_utc())
+    db.set_session_goal(session.id, plan.goal)
     recorder = TranscriptRecorder(
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),
         clock=now_utc,
@@ -184,7 +191,7 @@ async def _run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db:
     async def on_client_connected(_transport, _client):
         nonlocal guard
         guard = asyncio.create_task(daily_limit_guard())
-        context.add_message({"role": "user", "content": OPENING_MESSAGE})
+        context.add_message({"role": "user", "content": plan.opening})
         await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
