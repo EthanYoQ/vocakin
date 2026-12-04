@@ -51,7 +51,11 @@ class SessionHandle:
     def __init__(self):
         self.stop_requested = asyncio.Event()
         self.ended = asyncio.Event()
-        self.started = False
+        self.connection: SmallWebRTCConnection | None = None
+
+    @property
+    def started(self) -> bool:
+        return self.connection is not None
 
 
 class OneSessionPerChild:
@@ -75,7 +79,13 @@ class OneSessionPerChild:
                 try:
                     await asyncio.wait_for(old.ended.wait(), self.STOP_TIMEOUT_SECONDS)
                 except TimeoutError:
-                    logger.warning(f"孩子 {child_id} 的旧会话 {self.STOP_TIMEOUT_SECONDS} 秒内没有结束")
+                    # 不让新旧会话并存，否则每日上限又能被绕过
+                    logger.warning(f"孩子 {child_id} 的旧会话 {self.STOP_TIMEOUT_SECONDS} 秒内没有结束，强制断开")
+                    await old.connection.disconnect()
+                    try:
+                        await asyncio.wait_for(old.ended.wait(), self.STOP_TIMEOUT_SECONDS)
+                    except TimeoutError:
+                        logger.error(f"孩子 {child_id} 的旧会话强制断开后仍未结束")
             handle = SessionHandle()
             yield handle
             if handle.started:
@@ -160,9 +170,12 @@ async def _run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db:
     async def replaced_watch() -> None:
         await handle.stop_requested.wait()
         logger.info(f"孩子 {plan.child_id} 开了新会话，结束会话 {session.id}")
-        await rtvi.send_server_message({"kind": SESSION_REPLACED_KIND, "message": SESSION_REPLACED_TEXT})
-        await asyncio.sleep(0.3)  # 让提示先发出去
-        await runner.cancel()
+        try:
+            # 旧页面可能已经关掉，提示发不出去也要结束
+            await rtvi.send_server_message({"kind": SESSION_REPLACED_KIND, "message": SESSION_REPLACED_TEXT})
+            await asyncio.sleep(0.3)
+        finally:
+            await runner.cancel()
 
     guard: asyncio.Task | None = None
     watch = asyncio.create_task(replaced_watch())

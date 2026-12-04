@@ -118,3 +118,25 @@ async def test_concurrent_offers_leave_one_session_and_end_the_older_first(app, 
     assert [r.status_code for r in responses] == [200, 200]
     assert max_alive == 1
     assert events == ["start pc-1", "stopped pc-1", "start pc-2", "finished pc-2"]
+
+
+async def test_old_session_that_ignores_stop_is_disconnected_before_the_new_one_starts(monkeypatch):
+    from vocakin.voice.session import OneSessionPerChild
+
+    monkeypatch.setattr(OneSessionPerChild, "STOP_TIMEOUT_SECONDS", 0.05)
+    sessions = OneSessionPerChild()
+
+    class StuckConnection:
+        def __init__(self):
+            self.handle = None
+
+        async def disconnect(self):
+            self.handle.ended.set()
+
+    conn = StuckConnection()
+    async with sessions.claim(1) as old:
+        conn.handle = old
+        old.connection = conn
+    async with sessions.claim(1):
+        assert old.stop_requested.is_set()
+        assert old.ended.is_set(), "旧会话没响应收尾时要强制断开，不能和新会话并存"

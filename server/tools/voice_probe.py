@@ -106,6 +106,11 @@ SCENARIOS: dict[str, list[Step]] = {
     # 按住"等我想想"，先说一句完整的话，停 5 秒再续句，然后松开
     "hold": [GreetingEnd(), Think("start"), Say("hold_a"), Silence(5.0), Say("hold_b"), Silence(0.3),
              Think("stop"), Reply()],
+    # 同上，但说完后再按 4 秒才松开：服务端已判定说完，要靠松开时请模型回复
+    "hold_late": [GreetingEnd(), Think("start"), Say("hold_a"), Silence(5.0), Say("hold_b"), Silence(4.0),
+                  Think("stop"), Reply()],
+    # 伙伴开场白说到 1 秒时按下，3 秒后松开
+    "hold_bot": [BotTalking(1.0), Think("start"), Silence(3.0), Think("stop"), Silence(2.0)],
     "greet": [GreetingEnd()],
 }
 
@@ -576,11 +581,16 @@ def quality(ev: dict, db_lines: list[dict]) -> dict:
 
     if "think_start" in marks:
         start, stop = marks["think_start"], marks.get("think_stop", marks["closed"])
+        stopped = AudioLog(t=[t for t, _ in recv], rms=[v for _, v in recv]).quiet_after(start, 800)
         q["hold"] = {
             "hold_ms": round(stop - start),
             "bot_voiced_ms": voiced_ms(recv, start, stop),
+            "bot_audio_stop_after_press_ms": None if stopped is None else round(stopped - start),
             "bot_llm_started": any(e["type"] == "bot-llm-started" and start <= e["t"] <= stop
                                    for e in rtvi_events),
+            "server_turn_end_in_hold": any(e["type"] == "user-stopped-speaking" and start <= e["t"] <= stop
+                                           for e in rtvi_events),
+            "replies_after_release": sum(1 for r in responses if r["t"] > stop),
         }
     return q
 
@@ -703,7 +713,9 @@ def summary_line(name: str, mode: str, m: dict) -> str:
     if "hold" in q:
         h = q["hold"]
         parts.append(f"按住 {h['hold_ms']}ms 内伙伴{'出声 ' + str(h['bot_voiced_ms']) + 'ms' if h['bot_voiced_ms'] else '没出声'}"
-                     f"{'，开始过生成' if h['bot_llm_started'] else ''}")
+                     f"{'，开始过生成' if h['bot_llm_started'] else ''}，按下后 {h['bot_audio_stop_after_press_ms']}ms 无声，"
+                     f"按住期间服务端判定说完 {'是' if h['server_turn_end_in_hold'] else '否'}，"
+                     f"松开后回复 {h['replies_after_release']} 次")
     parts.append(f"落库 孩子{m['db_child_lines']}行/伙伴{len(m['companion_turns'])}行，多记 {q['over_recorded_lines']} 行")
     return " ".join(parts)
 

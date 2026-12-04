@@ -337,7 +337,7 @@ def create_app(settings: config.Settings) -> FastAPI:
                     live_sessions.release(child.id, handle)
 
             def start(connection) -> None:
-                handle.started = True
+                handle.connection = connection
                 background_tasks.add_task(supervised, connection)
 
             return await negotiate(request, child, on_new=start)
