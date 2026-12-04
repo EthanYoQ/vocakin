@@ -1,11 +1,12 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pipecat.transports.smallwebrtc.request_handler import (
@@ -14,6 +15,8 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 from pydantic import BaseModel, Field
+from starlette.websockets import WebSocketDisconnect
+from starlette.requests import HTTPConnection
 
 from . import config
 from .db import Database, now_utc
@@ -23,7 +26,15 @@ from .learning import LearningLoop
 from .learning.progress import load_micro_skills
 from .learning_api import learning_router
 from .usage import remaining_seconds_today, start_of_day
-from .voice.session import OneSessionPerChild, SessionPlan, run_session
+from .voice.rtc_network import announce_public_ip, limit_ice_ports
+from .voice.session import (
+    OneSessionPerChild,
+    SessionHandle,
+    SessionPlan,
+    run_session,
+    webrtc_transport,
+    websocket_transport,
+)
 from .models import Child, Level, LevelSource, Parent, Persona, Provider, Role, SessionBrief, TurnMode
 from .personas import personas
 from .security import (
@@ -109,6 +120,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         if not db.get_parent_by_username(settings.admin_username):
             db.ensure_parent(settings.admin_username, hash_password(settings.admin_password))
 
+    limit_ice_ports(settings.rtc_port_min, settings.rtc_port_max)
     webrtc = SmallWebRTCRequestHandler()
     pc_owners: dict[str, int] = {}
     live_sessions = OneSessionPerChild(on_release=learning.wake)
@@ -144,7 +156,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode,
         )
 
-    def current_identity(request: Request) -> tuple[Role, int]:
+    def current_identity(request: HTTPConnection) -> tuple[Role, int]:
         token = request.cookies.get(config.SESSION_COOKIE)
         found = db.lookup_token(hash_session_token(token)) if token else None
         if not found:
@@ -170,6 +182,10 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         if not child:
             raise HTTPException(404, "找不到这个孩子账户")
         return child
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"ok": True}
 
     # 登录
 
@@ -330,7 +346,15 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         answer = await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
         if answer is None:
             raise HTTPException(500, "语音连接建立失败")
+        if settings.public_ip:
+            answer = {**answer, "sdp": announce_public_ip(answer["sdp"], settings.public_ip)}
         return answer
+
+    async def supervise(child_id: int, handle: SessionHandle, plan: SessionPlan, transport) -> None:
+        try:
+            await run_session(transport, plan, db, handle)
+        finally:
+            live_sessions.release(child_id, handle)
 
     @app.post("/api/offer")
     async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
@@ -344,15 +368,9 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             # 旧会话已结束并落库，这时算的剩余时长和"是否已结清"才准
             plan = plan_session(child, await learning.brief(child))
 
-            async def supervised(connection) -> None:
-                try:
-                    await run_session(connection, plan, db, handle)
-                finally:
-                    live_sessions.release(child.id, handle)
-
             def start(connection) -> None:
-                handle.connection = connection
-                background_tasks.add_task(supervised, connection)
+                handle.disconnect = connection.disconnect
+                background_tasks.add_task(supervise, child.id, handle, plan, webrtc_transport(connection))
 
             return await negotiate(request, child, on_new=start)
 
@@ -362,6 +380,39 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         check_pc_owner(request.pc_id, child)
         await webrtc.handle_patch_request(request)
         return {"status": "success"}
+
+    def same_origin(conn: HTTPConnection) -> bool:
+        # 浏览器跨站发起的 WebSocket 也会带上同站 Cookie，所以只认本站页面发起的连接
+        origin = conn.headers.get("origin")
+        return bool(origin) and urlsplit(origin).netloc == conn.headers.get("host")
+
+    @app.websocket("/api/ws")
+    async def websocket_session(websocket: WebSocket) -> None:
+        """WebRTC 连不上时的备用线路：音频和 RTVI 消息都走这条 WebSocket，会话逻辑与 /api/offer 相同。
+
+        先接受连接再检查，这样拒绝原因能随关闭帧送到浏览器（关闭码 4000 + HTTP 状态码）。
+        """
+        async def close_socket() -> None:
+            # 传输收尾时可能已经关过（RuntimeError），或浏览器已经断开（WebSocketDisconnect）
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await websocket.close()
+
+        await websocket.accept()
+        try:
+            if not same_origin(websocket):
+                raise HTTPException(403, "请从 VocaKin 页面进入聊天")
+            child = require_child(current_identity(websocket))
+            async with live_sessions.claim(child.id) as handle:
+                plan = plan_session(child, await learning.brief(child))
+                transport = websocket_transport(websocket)
+                handle.disconnect = close_socket
+        except HTTPException as e:
+            await websocket.close(code=4000 + e.status_code, reason=e.detail)
+            return
+        try:
+            await supervise(child.id, handle, plan, transport)
+        finally:
+            await close_socket()
 
     return app
 

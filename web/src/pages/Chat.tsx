@@ -18,11 +18,12 @@ import {
   Square,
   Turtle,
 } from "lucide-react";
-import { type ReactNode, useMemo, useReducer, useState } from "react";
-import { api, type ChildView, errorText } from "../api";
+import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { ApiError, api, type ChildView, errorText } from "../api";
 import { avatarReducer, initialAvatar } from "../avatar";
 import { PersonaPortrait } from "../Portrait";
 import { FunCardsPage, HomeStats, SettlementPage } from "./Settlement";
+import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
 
 type Phase = "ready" | "connecting" | "live" | "summary";
 type HelpKind = "slower" | "simpler" | "start_for_me";
@@ -37,19 +38,48 @@ const HELP_BUTTONS: { kind: HelpKind; label: string; icon: ReactNode }[] = [
   { kind: "start_for_me", label: "帮我起个头", icon: <MessageSquarePlus size={18} /> },
 ];
 
+const directClient = () => new PipecatClient({ transport: new SmallWebRTCTransport(), enableMic: true });
+
+async function relayClient(): Promise<PipecatClient> {
+  // 只在直连失败时才加载。默认的 DailyMediaManager 会从 Daily 的 CDN 下载脚本，备用线路正是给受限网络用的，
+  // 所以换成只用浏览器 getUserMedia 的 WavMediaManager，录音采样率与服务端约定的 16k 一致
+  const { WavMediaManager, WebSocketTransport } = await import("@pipecat-ai/websocket-transport");
+  const transport = new WebSocketTransport({ mediaManager: new WavMediaManager(512, 16000), recorderSampleRate: 16000 });
+  return new PipecatClient({ transport, enableMic: true });
+}
+
+// 换线路就换一个 PipecatClient。switchClient 等 Provider 改为监听新客户端后才返回，免得漏掉开场白的事件
+type SwitchClient = (next: PipecatClient) => Promise<void>;
+
 export function ChatPage({ child, onChangePersona }: { child: ChildView; onChangePersona: () => void }) {
-  const client = useMemo(() => new PipecatClient({ transport: new SmallWebRTCTransport(), enableMic: true }), []);
+  const [client, setClient] = useState(directClient);
+  const swapped = useRef<(() => void) | null>(null);
+  // 子组件（含 Provider）的 effect 先于这里执行，到这里 Provider 已经订阅了新客户端
+  useEffect(() => {
+    swapped.current?.();
+    swapped.current = null;
+  }, [client]);
+  const switchClient = useCallback<SwitchClient>(
+    (next) =>
+      new Promise((resolve) => {
+        swapped.current = resolve;
+        setClient(next);
+      }),
+    [],
+  );
   return (
     <PipecatClientProvider client={client}>
-      <ChatRoom child={child} onChangePersona={onChangePersona} />
+      <ChatRoom child={child} onChangePersona={onChangePersona} switchClient={switchClient} />
       <PipecatClientAudio />
     </PipecatClientProvider>
   );
 }
 
-function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePersona: () => void }) {
+function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switchClient: SwitchClient }) {
+  const { child, onChangePersona, switchClient } = props;
   const client = usePipecatClient();
   const [phase, setPhase] = useState<Phase>("ready");
+  const [route, setRoute] = useState<Route | null>(null);
   const [error, setError] = useState("");
   const [captionsOn, setCaptionsOn] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
@@ -80,12 +110,17 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
     const msg = data as { kind?: string; message?: string };
     if ((msg.kind === "session_error" || msg.kind === "session_replaced") && msg.message) setError(msg.message);
   });
+  // 连接过程中直连失败会自己断开并报错，这些由 start 的 catch 统一处理，不打断回退
   useRTVIClientEvent(RTVIEvent.Error, (message) => {
-    const data = message.data as { error?: string } | undefined;
-    setError((prev) => prev || `语音服务出错：${data?.error ?? "未知错误"}`);
+    if (phase === "connecting") return;
+    const text = (message.data as { error?: string } | undefined)?.error ?? "未知错误";
+    const closed = relayCloseText(text);
+    if (closed === null) return;
+    setError((prev) => prev || closed || `语音服务出错：${text}`);
   });
   // 聊过天才进结算页；连接没建起来就回到首页
   useRTVIClientEvent(RTVIEvent.Disconnected, () => {
+    if (phase === "connecting") return;
     setPhase((p) => (p === "live" ? "summary" : "ready"));
     dispatch({ type: "sessionEnded" });
   });
@@ -98,11 +133,32 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
     try {
       // 先预检，让"没配 key""今天时间用完"这类原因用中文显示，而不是 WebRTC 握手失败
       await api("/api/session/preflight");
-      await client.connect({ webrtcRequestParams: { endpoint: "/api/offer" } });
+      // 先单独要一次麦克风权限再计时，孩子慢慢点"允许"不会被误判成直连失败
+      const permission = await navigator.mediaDevices.getUserMedia({ audio: true });
+      permission.getTracks().forEach((t) => t.stop());
+      const direct = directClient();
+      await switchClient(direct);
+      const used = await connectWithFallback({
+        // 直连的麦克风初始化要从 c.daily.co 下载脚本，放进计时里：下载失败或卡住也改走备用线路
+        direct: async () => {
+          await direct.initDevices();
+          await direct.connect({ webrtcRequestParams: { endpoint: "/api/offer" } });
+        },
+        relay: async () => {
+          const relay = await relayClient();
+          // 先让页面改听新客户端，再断开直连，直连迟到的断开和顶替事件就不会显示出来
+          await switchClient(relay);
+          await direct.disconnect().catch(() => {});
+          await relay.connect({ wsUrl: relayUrl(window.location) });
+        },
+      });
+      setRoute(used);
       setPhase("live");
     } catch (e) {
-      setError(errorText(e));
+      setError(await startFailureText(e));
       setPhase("ready");
+      // 连接中的断开事件被忽略了，这里补上收尾，免得形象停在"在说"
+      dispatch({ type: "sessionEnded" });
     }
   };
 
@@ -141,6 +197,7 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
           )}
         </div>
         {error && <p className="error">{error}</p>}
+        {live && route && <p className="muted route">语音线路：{ROUTE_LABEL[route]}</p>}
       </section>
 
       <section className="row helpers">
@@ -230,4 +287,18 @@ function HoldButton(props: {
       {props.children}
     </button>
   );
+}
+
+// 两条线路都没连上时，再问一次预检：多半是网络问题，但也可能刚好用完时间或 key 被改了
+async function startFailureText(e: unknown): Promise<string> {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "NotFoundError")) {
+    return "需要麦克风才能聊天，请允许浏览器使用麦克风后再试";
+  }
+  try {
+    await api("/api/session/preflight");
+    return `语音连接没有建立起来，请检查网络后再试（${errorText(e)}）`;
+  } catch (again) {
+    return errorText(again);
+  }
 }

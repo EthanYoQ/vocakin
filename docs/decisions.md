@@ -19,3 +19,8 @@
 | 2026-12-04 | 伙伴文字按播放进度放行，被打断时丢弃未播部分，不加 interrupted 字段 | OpenAI 的文字增量比对应音频先到约 1 秒，transport.output 只保证文字排在先到的音频之后，旧实现把没播出的话落库（旧 20 场 38 行伙伴落库里 9 行多记）。厂商不给词级时间戳，`_truncate_current_audio_response` 只把墙钟估计的截断点发给 OpenAI，不返回文字。按语速估计放行，未播部分在 transport.output 的打断清队列时一起丢掉，字幕也随之对齐。加字段要迁移已有库，库里也仍会留着孩子没听到的字 | 厂商提供词级时间戳，或练习后分析需要知道哪句被打断 |
 | 2026-12-04 | 同一孩子开新会话时结束旧会话，而不是拒绝新会话 | 多数情况是孩子刷新或重开页面，旧 WebRTC 连接要等 ICE 超时才断，拒绝会把孩子锁在门外。剩余时长在旧会话落库后再算，每日上限不再能被多开绕过 | 试点发现两台设备互相顶掉造成困扰 |
 | 2026-12-04 | "等我想想"：OpenAI 会话中途发 `create_response=false`，Gemini 按住期间不发静音【Gemini 未实测】 | OpenAI 实测会话中途的 session.update 被接受。pipecat 的 Gemini 服务不把设置更新发给已建立的连接，手动 activity 要求建连时就关掉自动断句，所以改为不让服务端看到停顿 | Gemini 实测出现按住期间断连或仍判定说完 |
+| 2026-12-05 | WebRTC 5 秒没连上自动改走 WebSocket 备用线路，两条线路共用一套会话逻辑 | 大陆到韩国的 UDP 可能被限，ICE 判定失败通常要 30 秒左右。WebSocket 走 443，经宿主机 nginx 反代。本机实测 WS plain 1368、1572 ms，经 Linux 容器 1783、1781 ms，同日 WebRTC 1822、2103 ms，两者相当（WS 以到达时刻计，没有浏览器播放缓冲，不完全可比）；打断时服务端 270 到 295 ms 听出孩子开口。回退要多花约 8 秒（5 秒超时加结束被放弃的直连会话） | 试点发现备用线路回声或卡顿明显差于直连 |
+| 2026-12-05 | 备用线路浏览器端用 WavMediaManager，不用默认的 DailyMediaManager | DailyMediaManager 初始化时从 c.daily.co 下载 call-machine 脚本（浏览器内实测），受限网络正是备用线路的使用场景 | 无 |
+| 2026-12-05 | WebRTC UDP 端口限定在 40000-40100：代理 aioice 模块看到的 asyncio，端口 0 改为在范围内逐个尝试 | aioice 0.15 绑定 (address, 0)，aiortc 和 pipecat 都没有端口配置。替代方案单端口 TURN（coturn）要多维护一个服务和凭据，内存也更紧 | aioice 提供端口范围参数，或换掉 aiortc |
+| 2026-12-05 | 容器用 host 网络，应答 SDP 的 IPv4 host 候选改写为 VOCAKIN_PUBLIC_IP | 101 个 UDP 端口映射要起同样多的 docker-proxy，还多一层 NAT；轻量服务器网卡只有内网地址，公网 IP 是 1:1 NAT | 服务器能直接看到公网地址 |
+| 2026-12-05 | 证书用 certbot certonly --webroot，nginx 只写一个带标记的站点文件 | --nginx 会改配置文件；宿主机 nginx 承载多个站点，nginx -t 不通过必须恢复原样 | 无 |

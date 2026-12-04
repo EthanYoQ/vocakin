@@ -1,7 +1,7 @@
-"""一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
+"""一次语音练习：传输（SmallWebRTC 或 WebSocket）→ 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -13,9 +13,12 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.processors.frameworks.rtvi import RTVIProcessor
-from pipecat.transports.base_transport import TransportParams
+from pipecat.serializers.protobuf import ProtobufFrameSerializer
+from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+from starlette.websockets import WebSocket
 from pipecat.workers.runner import WorkerRunner
 
 from .. import config
@@ -54,11 +57,12 @@ class SessionHandle:
     def __init__(self):
         self.stop_requested = asyncio.Event()
         self.ended = asyncio.Event()
-        self.connection: SmallWebRTCConnection | None = None
+        # 旧会话不响应收尾时用它强制断开传输；设置了就表示会话已开始
+        self.disconnect: Callable[[], Awaitable[None]] | None = None
 
     @property
     def started(self) -> bool:
-        return self.connection is not None
+        return self.disconnect is not None
 
 
 class OneSessionPerChild:
@@ -85,7 +89,7 @@ class OneSessionPerChild:
                 except TimeoutError:
                     # 不让新旧会话并存，否则每日上限又能被绕过
                     logger.warning(f"孩子 {child_id} 的旧会话 {self.STOP_TIMEOUT_SECONDS} 秒内没有结束，强制断开")
-                    await old.connection.disconnect()
+                    await old.disconnect()
                     try:
                         await asyncio.wait_for(old.ended.wait(), self.STOP_TIMEOUT_SECONDS)
                     except TimeoutError:
@@ -120,25 +124,39 @@ def user_note(text: str, run_llm: bool = True) -> LLMMessagesAppendFrame:
     return LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=run_llm)
 
 
-async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database,
-                      handle: SessionHandle) -> None:
+def webrtc_transport(connection: SmallWebRTCConnection) -> SmallWebRTCTransport:
+    return SmallWebRTCTransport(
+        webrtc_connection=connection,
+        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True, audio_out_10ms_chunks=2),
+    )
+
+
+def websocket_transport(websocket: WebSocket) -> FastAPIWebsocketTransport:
+    """浏览器端 @pipecat-ai/websocket-transport 用 protobuf 帧，麦克风 16k 上行，24k 下行（两边默认值一致）。"""
+    return FastAPIWebsocketTransport(
+        websocket=websocket,
+        params=FastAPIWebsocketParams(
+            audio_in_enabled=True, audio_out_enabled=True, audio_out_10ms_chunks=2,
+            serializer=ProtobufFrameSerializer(),
+            # 来源已在 app.py 校验，不让 PIPECAT_ALLOWED_ORIGINS 环境变量再改变行为
+            allowed_origins=[],
+        ),
+    )
+
+
+async def run_session(transport: BaseTransport, plan: SessionPlan, db: Database, handle: SessionHandle) -> None:
     try:
-        await _run_session(connection, plan, db, handle)
+        await _run_session(transport, plan, db, handle)
     finally:
         handle.ended.set()
 
 
-async def _run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database,
-                       handle: SessionHandle) -> None:
+async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database, handle: SessionHandle) -> None:
     session = db.start_session(plan.child_id, now_utc())
     db.set_session_goal(session.id, plan.goal)
     recorder = TranscriptRecorder(
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),
         clock=now_utc,
-    )
-    transport = SmallWebRTCTransport(
-        webrtc_connection=connection,
-        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True, audio_out_10ms_chunks=2),
     )
     setup = build_voice_setup(plan.provider, plan.api_key, plan.instructions, plan.voice, plan.turn_mode)
     think = ThinkHold(setup.hold)

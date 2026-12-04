@@ -1,6 +1,6 @@
-"""无头语音探针：模拟孩子用 WebRTC 和伙伴对话，测抢话、延迟、打断和转写落库。
+"""无头语音探针：模拟孩子用 WebRTC 或 WebSocket 和伙伴对话，测抢话、延迟、打断和转写落库。
 
-用法见 README「语音探针」一节。只在本机测试用：读仓库根 .env 的 OPENAI_API_KEY，
+用法见 README「语音探针」一节。只在本机测试用：读 .env（默认仓库根）的 OPENAI_API_KEY，
 起一个使用测试数据目录的本地服务端，跑完关闭。key 只在本进程内存里，经家长接口写入测试库。
 """
 
@@ -24,16 +24,20 @@ from pathlib import Path
 import av
 import httpx
 import numpy as np
+import psutil
+import websockets
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 from dotenv import dotenv_values
 from openai import AsyncOpenAI
+from pipecat.frames.protobufs import frames_pb2
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = SERVER_DIR.parent
 sys.path.insert(0, str(SERVER_DIR))
 
 RATE = 48000
+WS_IN_RATE = 16000  # 浏览器端 websocket-transport 的麦克风采样率
 FRAME = 960  # 20ms
 VOICED_RMS = 300.0  # 约 -40 dBFS，低于它算无声
 ONSET_FRAMES = 3  # 连续 60ms 有声才算开口，滤掉单帧毛刺
@@ -487,6 +491,118 @@ async def one_session(kid: httpx.AsyncClient, clips, steps, push_to_talk: bool, 
     return run
 
 
+class WsChannel:
+    """给 run_scenario 用的"数据通道"：RTVI 文本消息包成 protobuf MessageFrame 发出。"""
+
+    def __init__(self, ws):
+        self._ws = ws
+        self.readyState = "open"
+
+    def send(self, text: str) -> None:
+        if self.readyState == "open":
+            asyncio.ensure_future(self._ws.send(ws_message(text)))
+
+
+def ws_message(text: str) -> bytes:
+    return frames_pb2.Frame(message=frames_pb2.MessageFrame(data=text)).SerializeToString()
+
+
+async def pump_mic(mic: MicTrack, ws) -> None:
+    """沿用 MicTrack 的 20ms 绝对时刻表，48k 降到 16k 后按 protobuf 音频帧发出。"""
+    while True:
+        frame = await mic.recv()
+        pcm = frame.to_ndarray().reshape(-1, 3).mean(axis=1).astype(np.int16)
+        await ws.send(frames_pb2.Frame(audio=frames_pb2.AudioRawFrame(
+            audio=pcm.tobytes(), sample_rate=WS_IN_RATE, num_channels=1)).SerializeToString())
+
+
+async def receive_ws(ws, run: Run) -> None:
+    """服务端按实时节奏推送音频，到达时刻就当作播放时刻；不经过浏览器的播放缓冲。"""
+    async for raw in ws:
+        if not isinstance(raw, bytes):
+            continue
+        frame = frames_pb2.Frame.FromString(raw)
+        kind = frame.WhichOneof("frame")
+        if kind == "audio":
+            arr = np.frombuffer(frame.audio.audio, dtype=np.int16)
+            if frame.audio.sample_rate != RATE:
+                arr = to_48k(arr, frame.audio.sample_rate)
+            run.recv.add(run.clock.ms(), rms(arr))
+            run.bot_pcm.append(arr)
+        elif kind == "message":
+            msg = json.loads(frame.message.data)
+            if msg.get("label") == "rtvi-ai":
+                run.events.append({"t": run.clock.ms(), "type": msg.get("type"), "data": msg.get("data")})
+
+
+async def tick_silence(run: Run) -> None:
+    """WebSocket 只在伙伴出声时推音频，浏览器那段时间播放的是静音。补上静音帧，停顿和打断的判定才与 WebRTC 一致。"""
+    while True:
+        await asyncio.sleep(FRAME / RATE)
+        now = run.clock.ms()
+        if not run.recv.t or now - run.recv.t[-1] >= 40:
+            run.recv.add(now, 0.0)
+
+
+async def one_session_ws(kid: httpx.AsyncClient, base: str, clips, steps, push_to_talk: bool, clock: Clock) -> Run:
+    run = Run(clock=clock)
+    ok(await kid.get("/api/session/preflight"))
+    run.marks["preflight_done"] = clock.ms()
+    url = base.replace("http", "ws", 1) + "/api/ws"
+    headers = {"Cookie": f"vocakin_session={kid.cookies.get('vocakin_session')}", "Origin": base}
+    mic = MicTrack(clock, run.sent)
+    run.marks["offer_sent"] = clock.ms()
+    async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
+        # 与 WebRTC 对齐：连接建立即算"应答"，开场白延迟从这里量
+        run.marks["offer_answered"] = clock.ms()
+        channel = WsChannel(ws)
+        channel.send(rtvi("client-ready", {"version": "2.4.0", "about": {"library": "voice_probe"}}))
+        tasks = [asyncio.create_task(pump_mic(mic, ws)), asyncio.create_task(receive_ws(ws, run)),
+                 asyncio.create_task(tick_silence(run))]
+        try:
+            budget = SESSION_CAP_S - clock.ms() / 1000 - 3
+            await asyncio.wait_for(run_scenario(run, mic, channel, clips, steps, push_to_talk), budget)
+            await asyncio.sleep(1.0)
+        except TimeoutError:
+            run.marks["error"] = run.marks.get("error") or "会话超时（60 秒上限）"
+        finally:
+            run.marks["closed"] = clock.ms()
+            channel.send(rtvi("disconnect-bot"))
+            await asyncio.sleep(0.3)
+            channel.readyState = "closed"
+            for t in tasks:
+                t.cancel()
+    return run
+
+
+class RssSampler:
+    """服务端进程树常驻内存之和（Windows 上是工作集；venv 的 python.exe 只是启动器，真正的解释器是它的子进程），
+    会话期间每 0.25 秒采一次取峰值。"""
+
+    def __init__(self, pid: int):
+        self._proc = psutil.Process(pid)
+        self.peak = 0.0
+        self._task: asyncio.Task | None = None
+
+    def now_mb(self) -> float:
+        procs = [self._proc, *self._proc.children(recursive=True)]
+        return round(sum(p.memory_info().rss for p in procs) / 2**20, 1)
+
+    async def _loop(self) -> None:
+        while True:
+            self.peak = max(self.peak, self.now_mb())
+            await asyncio.sleep(0.25)
+
+    def start(self) -> None:
+        self.peak = self.now_mb()
+        self._task = asyncio.create_task(self._loop())
+
+    def stop(self) -> float:
+        if self._task:
+            self._task.cancel()
+        return self.peak
+
+
 async def drain(track, run: Run) -> None:
     try:
         while True:
@@ -749,10 +865,10 @@ def summary_line(name: str, mode: str, m: dict) -> str:
     return " ".join(parts)
 
 
-def read_key() -> str:
-    key = dotenv_values(REPO_DIR / ".env").get("OPENAI_API_KEY")
+def read_key(env_file: Path) -> str:
+    key = dotenv_values(env_file).get("OPENAI_API_KEY")
     if not key:
-        raise SystemExit("仓库根 .env 里没有 OPENAI_API_KEY")
+        raise SystemExit(f"{env_file} 里没有 OPENAI_API_KEY")
     print("OPENAI_API_KEY 已读取")
     return key
 
@@ -920,6 +1036,9 @@ async def main() -> None:
                     help="可重复给出，按顺序执行")
     ap.add_argument("--runs", type=int, default=1, help="每个场景跑几次")
     ap.add_argument("--turn-mode", choices=["natural", "push_to_talk"], default="natural")
+    ap.add_argument("--transport", choices=["webrtc", "ws"], default="webrtc",
+                    help="webrtc 走 /api/offer，ws 走 /api/ws（浏览器的备用线路）")
+    ap.add_argument("--env-file", type=Path, default=REPO_DIR / ".env", help="读 OPENAI_API_KEY 的 .env 路径")
     ap.add_argument("--provider", choices=["openai", "gemini"], default="openai")
     ap.add_argument("--persona", default="pip")
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
@@ -947,7 +1066,7 @@ async def main() -> None:
     data_dir, runs_dir = work / "data", work / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
     server_log = work / "server.log"
-    key = read_key()
+    key = read_key(args.env_file)
     clips = await ensure_clips(key, work / "audio")
 
     base = args.base_url or f"http://127.0.0.1:{args.port}"
@@ -957,22 +1076,36 @@ async def main() -> None:
         await wait_ready(base, proc)
         kid, child_id = await prepare_child(base, key, args.provider, args.turn_mode, args.persona)
         db_path = data_dir / "vocakin.db"
+        rss = RssSampler(proc.pid) if proc else None
         for name in args.scenario:
             for i in range(args.runs):
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                run_dir = runs_dir / f"{stamp}_{name}_{args.turn_mode}_{args.persona}"
+                run_dir = runs_dir / f"{stamp}_{name}_{args.turn_mode}_{args.persona}_{args.transport}"
                 run_dir.mkdir(parents=True, exist_ok=True)
                 before = last_session_id(db_path, child_id)
                 clock = Clock()
                 steps = SCENARIOS[name]
-                run = await one_session(kid, clips, steps, args.turn_mode == "push_to_talk", clock)
+                ptt = args.turn_mode == "push_to_talk"
+                rss_mb = {"idle": rss.now_mb()} if rss else None
+                if rss:
+                    rss.start()
+                if args.transport == "ws":
+                    run = await one_session_ws(kid, base, clips, steps, ptt, clock)
+                else:
+                    run = await one_session(kid, clips, steps, ptt, clock)
                 session, lines = await wait_db(db_path, child_id, before)
+                if rss:
+                    rss_mb["peak"] = rss.stop()
+                    await asyncio.sleep(3)
+                    rss_mb["after_3s"] = rss.now_mb()
                 m = analyze(run, steps, session, lines)
+                m["server_rss_mb"] = rss_mb
                 ev = {"marks": run.marks, "rtvi": run.events,
                       "sent": [[round(t), round(v), lb] for t, v, lb in zip(run.sent.t, run.sent.rms, run.sent.label)],
                       "recv": [[round(t), round(v)] for t, v in zip(run.recv.t, run.recv.rms)]}
                 m["quality"] = quality(ev, m["db_lines"])
-                result = {"scenario": name, "turn_mode": args.turn_mode, "persona": args.persona,
+                result = {"scenario": name, "transport": args.transport, "turn_mode": args.turn_mode,
+                          "persona": args.persona,
                           "label": args.label, "run": i + 1, "started": clock.wall0.isoformat(), **m}
                 (run_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 (run_dir / "events.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -981,7 +1114,9 @@ async def main() -> None:
                 with open(work / "results.jsonl", "a", encoding="utf-8") as f:
                     f.write(json.dumps(result, ensure_ascii=False) + "\n")
                 outputs += [run_dir / "metrics.json", run_dir / "events.json"]
-                print(summary_line(name, args.turn_mode, m))
+                print(summary_line(name, f"{args.turn_mode}/{args.transport}", m))
+                if rss_mb:
+                    print(f"    服务端内存 MB：会话前 {rss_mb['idle']}，会话中峰值 {rss_mb['peak']}，结束 3 秒后 {rss_mb['after_3s']}")
                 for r in m["quality"]["responses"]:
                     print(f"    伙伴想说：{r['text']}")
                 for ln in m["quality"]["companion_lines"]:

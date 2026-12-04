@@ -1,5 +1,6 @@
 """配置常量与环境变量。模型名、断句参数都在这里改，业务代码不写死。"""
 
+import ipaddress
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +69,11 @@ class Settings:
     admin_password: str | None
     data_dir: Path
     cookie_secure: bool
+    # 服务器网卡只有内网地址时，WebRTC 应答里通告的公网 IPv4；本机开发留空
+    public_ip: str | None = None
+    # WebRTC 只用这段 UDP 端口，服务器防火墙放行同一段
+    rtc_port_min: int = 40000
+    rtc_port_max: int = 40100
 
     @property
     def db_path(self) -> Path:
@@ -87,4 +93,15 @@ def load_settings() -> Settings:
         admin_password=os.environ.get("VOCAKIN_ADMIN_PASSWORD") or None,
         data_dir=data_dir,
         cookie_secure=os.environ.get("VOCAKIN_COOKIE_SECURE", "") == "1",
+        public_ip=_public_ip(os.environ.get("VOCAKIN_PUBLIC_IP", "").strip()),
+        rtc_port_min=int(os.environ.get("VOCAKIN_RTC_PORT_MIN") or 40000),
+        rtc_port_max=int(os.environ.get("VOCAKIN_RTC_PORT_MAX") or 40100),
     )
+
+
+def _public_ip(value: str) -> str | None:
+    if not value:
+        return None
+    if ipaddress.ip_address(value).version != 4:
+        raise RuntimeError("VOCAKIN_PUBLIC_IP 只支持 IPv4 地址")
+    return value

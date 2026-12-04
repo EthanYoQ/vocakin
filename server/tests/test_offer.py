@@ -68,6 +68,9 @@ class FakeConnection:
     def event_handler(self, _name):
         return lambda handler: handler
 
+    async def disconnect(self):
+        pass
+
 
 async def test_concurrent_offers_leave_one_session_and_end_the_older_first(app, parent_client, child_id, monkeypatch):
     from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequestHandler
@@ -103,6 +106,7 @@ async def test_concurrent_offers_leave_one_session_and_end_the_older_first(app, 
 
     monkeypatch.setattr(SmallWebRTCRequestHandler, "handle_web_request", fake_negotiate)
     monkeypatch.setattr(app_module, "run_session", fake_run_session)
+    monkeypatch.setattr(app_module, "webrtc_transport", lambda connection: connection)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as kid:
@@ -136,7 +140,7 @@ async def test_old_session_that_ignores_stop_is_disconnected_before_the_new_one_
     conn = StuckConnection()
     async with sessions.claim(1) as old:
         conn.handle = old
-        old.connection = conn
+        old.disconnect = conn.disconnect
     async with sessions.claim(1):
         assert old.stop_requested.is_set()
         assert old.ended.is_set(), "旧会话没响应收尾时要强制断开，不能和新会话并存"
