@@ -30,6 +30,7 @@ from .services import build_voice_setup
 
 HELP_MESSAGE_TYPE = "help"
 THINK_MESSAGE_TYPE = "think"
+SESSION_ERROR_KIND = "session_error"
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,11 @@ def button_message(msg_type: str, data: dict | None) -> str | None:
     if msg_type == THINK_MESSAGE_TYPE:
         return {"start": THINK_START_MESSAGE, "stop": THINK_STOP_MESSAGE}.get(data.get("state"))
     return None
+
+
+def llm_failure_text(provider: Provider) -> str:
+    name = "OpenAI" if provider == "openai" else "Gemini"
+    return f"连不上 {name} 语音服务，这次没能开始。请让家长在家长页点「测试 key」检查 key 和网络。"
 
 
 def user_note(text: str) -> LLMMessagesAppendFrame:
@@ -111,6 +117,15 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(_transport, _client):
         await runner.cancel()
+
+    @worker.event_handler("on_pipeline_error")
+    async def on_pipeline_error(_worker, frame):
+        # 伙伴还没开过口就出错，基本是 key 无效或连不上厂商，留着会话只会让孩子对着空气说话
+        if frame.processor is not setup.llm or recorder.companion_spoke:
+            return
+        logger.warning(f"孩子 {plan.child_id} 的实时模型启动失败：{frame.error}")
+        await rtvi.send_server_message({"kind": SESSION_ERROR_KIND, "message": llm_failure_text(plan.provider)})
+        await worker.end(reason="llm_failed")
 
     @rtvi.event_handler("on_client_message")
     async def on_client_message(_rtvi, message):

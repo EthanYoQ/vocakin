@@ -38,6 +38,7 @@ class TranscriptRecorder:
         self._companion_parts: list[str] = []
         self._user_speaking_since: datetime | None = None
         self.child_speaking_ms = 0
+        self.companion_spoke = False
 
     def user_text(self, text: str) -> None:
         text = text.strip()
@@ -53,6 +54,7 @@ class TranscriptRecorder:
         text = "".join(self._companion_parts).strip()
         self._companion_parts.clear()
         if text:
+            self.companion_spoke = True
             self._sink("companion", text, self._clock())
 
     def user_started(self) -> None:

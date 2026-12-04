@@ -104,10 +104,12 @@ class FakeClock:
 async def test_taps_before_and_after_llm_capture_both_speakers_and_speaking_time():
     lines = []
     recorder = TranscriptRecorder(sink=lambda who, text, at: lines.append((who, text)), clock=FakeClock())
+    assert not recorder.companion_spoke
     pipeline = Pipeline([TranscriptTap(recorder, "child"), FakeRealtimeLLM(), TranscriptTap(recorder, "companion")])
     await run_test(pipeline, frames_to_send=[UserStartedSpeakingFrame(), UserStoppedSpeakingFrame()])
     assert lines == [("child", "I went to the zoo."), ("companion", "Wow, what did you see?")]
     assert recorder.child_speaking_ms == 500
+    assert recorder.companion_spoke
 
 
 def test_interrupted_companion_text_is_flushed_once():

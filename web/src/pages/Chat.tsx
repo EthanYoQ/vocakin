@@ -69,9 +69,14 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
       return [...ls, { speaker: "companion", text: data.text }];
     });
   });
+  // 服务端的中文说明优先；通用 RTVI 错误只在还没有说明时显示
+  useRTVIClientEvent(RTVIEvent.ServerMessage, (data) => {
+    const msg = data as { kind?: string; message?: string };
+    if (msg.kind === "session_error" && msg.message) setError(msg.message);
+  });
   useRTVIClientEvent(RTVIEvent.Error, (message) => {
-    const data = message.data as { message?: string } | undefined;
-    setError(`语音服务出错：${data?.message ?? "未知错误"}`);
+    const data = message.data as { error?: string } | undefined;
+    setError((prev) => prev || `语音服务出错：${data?.error ?? "未知错误"}`);
   });
   useRTVIClientEvent(RTVIEvent.Disconnected, () => {
     setPhase("ready");

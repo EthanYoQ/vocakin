@@ -38,6 +38,7 @@ def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode) ->
     )
     return OpenAIRealtimeLLMService(
         api_key=api_key,
+        base_url=config.OPENAI_REALTIME_URL,
         settings=OpenAIRealtimeLLMService.Settings(
             model=config.OPENAI_REALTIME_MODEL,
             system_instruction=instructions,

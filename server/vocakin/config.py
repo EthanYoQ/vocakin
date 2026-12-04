@@ -17,6 +17,8 @@ COMPANION_PROMPT_PATH = PACKAGE_DIR / "prompts" / "companion.md"
 # 实时模型，默认值取自 pipecat 1.17.0 各服务的构造默认值。
 OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
+# 走代理或本地联调时可改，默认是 OpenAI 官方地址（pipecat 默认值）
+OPENAI_REALTIME_URL = os.environ.get("VOCAKIN_OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
 
 # 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位；具体数值待 S1 实测后调整。
 OPENAI_SEMANTIC_VAD_EAGERNESS = "low"
