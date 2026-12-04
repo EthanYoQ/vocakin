@@ -1,8 +1,10 @@
 import { KeyRound, PlugZap, Save, UserPlus } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type ChildView, errorText, LEVELS, type Level, type Provider, type TurnMode } from "../api";
+import { ChildReport } from "./ParentReport";
 
-const PROVIDER_LABELS: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini" };
+// 首版只上 OpenAI：Gemini 孩子没有会后记忆，分析也没实测
+const PROVIDER_LABELS: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini（实验中）" };
 const TURN_MODE_LABELS: Record<TurnMode, string> = { natural: "自然对话", push_to_talk: "按住说话" };
 
 export function ParentPage() {
@@ -35,7 +37,7 @@ export function ParentPage() {
 }
 
 function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
-  const empty = { nickname: "", grade: "", username: "", password: "", level: "L1" as Level };
+  const empty = { nickname: "", grade: "", username: "", password: "", level: "" as Level | "" };
   const [form, setForm] = useState(empty);
   const [error, setError] = useState("");
 
@@ -43,7 +45,7 @@ function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
     e.preventDefault();
     setError("");
     try {
-      onCreated(await api<ChildView>("/api/children", { body: form }));
+      onCreated(await api<ChildView>("/api/children", { body: { ...form, level: form.level || null } }));
       setForm(empty);
     } catch (err) {
       setError(errorText(err));
@@ -78,6 +80,7 @@ function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
         <label>
           英语等级
           <select {...field("level")}>
+            <option value="">不确定，第一次聊天时自动定级</option>
             {LEVELS.map((l) => (
               <option key={l}>{l}</option>
             ))}
@@ -115,7 +118,11 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
 
   const saveSettings = () =>
     run(async () => {
-      const body = { ...profile, daily_minutes_limit: minutes, turn_mode: turnMode, level, password: password || undefined };
+      // 等级没改就不提交，免得把"自动定级"变成"家长设定"
+      const body = {
+        ...profile, daily_minutes_limit: minutes, turn_mode: turnMode, password: password || undefined,
+        level: level === child.level ? undefined : level,
+      };
       onSaved(await api<ChildView>(`/api/children/${child.id}`, { method: "PATCH", body }));
       setPassword("");
       setStatus({ ok: true, text: password ? "设置和新密码已保存" : "设置已保存" });
@@ -166,7 +173,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
           </select>
         </label>
         <label>
-          英语等级
+          英语等级{child.level_source === "default" ? "（第一次聊天时自动定级）" : child.level_source === "placement" ? "（伙伴定级）" : ""}
           <select value={level} onChange={(e) => setLevel(e.target.value as Level)}>
             {LEVELS.map((l) => (
               <option key={l}>{l}</option>
@@ -204,6 +211,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
         </button>
       </div>
       {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+      <ChildReport childId={child.id} />
     </section>
   );
 }

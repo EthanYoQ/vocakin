@@ -4,6 +4,8 @@ export type Provider = "openai" | "gemini";
 export type TurnMode = "natural" | "push_to_talk";
 export type Level = "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
 export const LEVELS: Level[] = ["L1", "L2", "L3", "L4", "L5", "L6"];
+// default：还没定级，第一次聊天时定级；parent：家长设的；placement：定级闲聊给出的
+export type LevelSource = "default" | "parent" | "placement";
 
 export interface ChildView {
   id: number;
@@ -11,6 +13,7 @@ export interface ChildView {
   grade: string;
   username: string;
   level: Level;
+  level_source: LevelSource;
   persona_id: string | null;
   persona_name: string | null;
   provider: Provider;
@@ -24,6 +27,58 @@ export interface PersonaView {
   default_name: string;
   intro_line: string;
   suitable_levels: Level[];
+}
+
+export type CalendarKind = "practiced" | "made_up" | "missed";
+export type EvidenceState = "independent" | "prompted" | "modelled";
+
+export interface CheckinView {
+  today: string;
+  today_done: boolean;
+  today_speaking_seconds: number;
+  today_turns: number;
+  streak: number;
+  streak_at_risk: boolean;
+  total_days: number;
+  makeup_left_this_month: number;
+  days: { day: string; kind: CalendarKind }[];
+}
+
+export interface SettlementView {
+  session_id: number;
+  checkin: CheckinView;
+  analysis: "pending" | "ready" | "too_short";
+  fun_card: { title: string; summary: string; kept: boolean } | null;
+  highlight: string | null;
+  hook: string | null;
+}
+
+export interface KeptCardView {
+  session_id: number;
+  day: string;
+  title: string;
+  summary: string;
+}
+
+export interface SkillRef {
+  skill_id: string;
+  name_zh: string;
+}
+
+// 家长周报：只有技能名和数字，没有任何聊天原文
+export interface WeeklyView {
+  week_start: string;
+  partial: boolean;
+  practice_days: number;
+  total_minutes: number;
+  speaking_minutes: number;
+  english_ratio: number | null;
+  questions: number;
+  changes: (SkillRef & { before: EvidenceState | null; after: EvidenceState | null } & Record<EvidenceState, number>)[];
+  watch: SkillRef[];
+  next_focus: SkillRef[];
+  reviews_retired: number;
+  reviews_open: number;
 }
 
 export type Me = { role: "parent"; username: string } | { role: "child"; child: ChildView };

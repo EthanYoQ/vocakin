@@ -22,8 +22,9 @@ import { type ReactNode, useMemo, useReducer, useState } from "react";
 import { api, type ChildView, errorText } from "../api";
 import { avatarReducer, initialAvatar } from "../avatar";
 import { PersonaPortrait } from "../Portrait";
+import { FunCardsPage, HomeStats, SettlementPage } from "./Settlement";
 
-type Phase = "ready" | "connecting" | "live";
+type Phase = "ready" | "connecting" | "live" | "summary";
 type HelpKind = "slower" | "simpler" | "start_for_me";
 interface Line {
   speaker: "child" | "companion";
@@ -53,6 +54,7 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
   const [captionsOn, setCaptionsOn] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [avatar, dispatch] = useReducer(avatarReducer, initialAvatar);
+  const [showCards, setShowCards] = useState(false);
   const pushToTalk = child.turn_mode === "push_to_talk";
 
   useRTVIClientEvent(RTVIEvent.UserStartedSpeaking, () => dispatch({ type: "userStartedSpeaking" }));
@@ -82,8 +84,9 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
     const data = message.data as { error?: string } | undefined;
     setError((prev) => prev || `语音服务出错：${data?.error ?? "未知错误"}`);
   });
+  // 聊过天才进结算页；连接没建起来就回到首页
   useRTVIClientEvent(RTVIEvent.Disconnected, () => {
-    setPhase("ready");
+    setPhase((p) => (p === "live" ? "summary" : "ready"));
     dispatch({ type: "sessionEnded" });
   });
 
@@ -108,8 +111,14 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
   const live = phase === "live";
   const name = child.persona_name ?? "伙伴";
 
+  if (phase === "summary") {
+    return <SettlementPage companion={name} onContinue={start} onHome={() => setPhase("ready")} />;
+  }
+  if (showCards && phase === "ready") return <FunCardsPage onBack={() => setShowCards(false)} />;
+
   return (
     <main className="page chat">
+      {phase === "ready" && <HomeStats onOpenCards={() => setShowCards(true)} onOpenLast={() => setPhase("summary")} />}
       <section className="stage">
         <PersonaPortrait personaId={child.persona_id ?? ""} label={name} state={avatar.kind} />
         <div className="row">
