@@ -7,8 +7,11 @@
 一个夹在 user_aggregator 和 llm 之间（收用户转写和用户说话帧），一个放在 transport.output 之后
 （收已播出的伙伴文字）。字幕不在这里推：worker 默认的 RTVIObserver 已经把这两类帧
 作为 user-transcription / bot-output 发给前端。
+
+伙伴文字要先经过 SpokenTextAligner 才进 transport.output，原因见该类说明。
 """
 
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 
@@ -20,12 +23,15 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     LLMFullResponseEndFrame,
     TranscriptionFrame,
+    TTSAudioRawFrame,
+    TTSStoppedFrame,
     TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from .. import config
 from ..models import Speaker
 
 LineSink = Callable[[Speaker, str, datetime], None]
@@ -104,3 +110,67 @@ class TranscriptTap(FrameProcessor):
                     # Gemini 被打断时不发 LLMFullResponseEndFrame，所以打断也要收尾
                     r.flush_companion()
         await self.push_frame(frame, direction)
+
+
+class SpokenTextAligner(FrameProcessor):
+    """把伙伴文字排到它对应的音频后面，放在 llm 和 transport.output 之间。
+
+    实时模型的文字增量比对应音频先到（OpenAI 实测领先约 1 秒，回复被取消时甚至只有文字没有音频）。
+    transport.output 对没有时间戳的文字帧只保证排在先到的音频之后，于是没播出的话也会被推到下游，
+    落库和字幕都拿到了孩子没听到的内容。厂商不给词级时间戳，这里按语速估计每段文字在音频里的位置：
+    一段文字估计已经说完，才把它排进音频之后，transport.output 播到那里才推出它。
+    打断时，还没放行的文字直接丢掉；已放行但排在未播音频后面的，由 transport.output 的打断清队列丢掉。
+    一次回复里没有任何音频，文字一律不放行。
+    """
+
+    def __init__(self, ms_per_char: float = config.SPOKEN_MS_PER_CHAR, **kwargs):
+        super().__init__(**kwargs)
+        self._ms_per_char = ms_per_char
+        self._held: deque[TTSTextFrame] = deque()
+        self._audio_ms = 0.0
+        self._released_chars = 0
+        self._total_chars = 0
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if direction != FrameDirection.DOWNSTREAM:
+            await self.push_frame(frame, direction)
+            return
+        match frame:
+            case TTSTextFrame():
+                self._held.append(frame)
+                self._total_chars += len(frame.text)
+                await self._release(until_ms=self._audio_ms)
+            case TTSAudioRawFrame():
+                await self.push_frame(frame, direction)
+                self._audio_ms += len(frame.audio) / (2 * frame.num_channels * frame.sample_rate) * 1000
+                await self._release(until_ms=self._audio_ms)
+            case InterruptionFrame():
+                self._reset()
+                await self.push_frame(frame, direction)
+            case TTSStoppedFrame() | LLMFullResponseEndFrame():
+                await self._finish_reply()
+                await self.push_frame(frame, direction)
+            case _:
+                await self.push_frame(frame, direction)
+
+    async def _release(self, until_ms: float) -> None:
+        while self._held and (self._released_chars + len(self._held[0].text)) * self._ms_per_char <= until_ms:
+            frame = self._held.popleft()
+            self._released_chars += len(frame.text)
+            await self.push_frame(frame)
+
+    async def _finish_reply(self) -> None:
+        """一次回复结束。说完了的，剩下的文字排在最后一段音频之后；从没出声的，文字丢掉。"""
+        if self._audio_ms > 0 and self._total_chars:
+            await self._release(until_ms=float("inf"))
+            # 用说完整的回复校准语速，下次估计更准
+            measured = self._audio_ms / self._total_chars
+            self._ms_per_char = min(max((self._ms_per_char + measured) / 2, 40.0), 120.0)
+        self._reset()
+
+    def _reset(self) -> None:
+        self._held.clear()
+        self._audio_ms = 0.0
+        self._released_chars = 0
+        self._total_chars = 0

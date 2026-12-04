@@ -33,6 +33,10 @@ GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"
 GEMINI_SILENCE_DURATION_MS = 1500  # 待实测：太短会抢话，太长孩子会以为伙伴掉线
 GEMINI_PREFIX_PADDING_MS = 300
 
+# 伙伴语速初值（毫秒/字符，含句间停顿），用来估计伙伴文字在音频里的位置，每说完一次回复就校准。
+# 2026-12-04 OpenAI 三次完整回复实测 64 到 83。取偏慢的一侧：估计偏慢时字幕略晚，偏快时会记下没播出的字。
+SPOKEN_MS_PER_CHAR = 75.0
+
 # "今日"按孩子所在时区计算，服务器在韩国但孩子在大陆。
 CHILD_TIMEZONE = ZoneInfo("Asia/Shanghai")
 DEFAULT_DAILY_MINUTES = 30

@@ -5,7 +5,10 @@ from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
     InterruptionFrame,
+    LLMFullResponseEndFrame,
     TranscriptionFrame,
+    TTSAudioRawFrame,
+    TTSStoppedFrame,
     TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -25,7 +28,7 @@ from vocakin import config
 from vocakin.voice.push_to_talk import PushToTalkUserTurnStrategies
 from vocakin.voice.services import build_voice_setup
 from vocakin.voice.session import button_message
-from vocakin.voice.transcript import TranscriptRecorder, TranscriptTap
+from vocakin.voice.transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 
 # 构造服务对象
 
@@ -122,12 +125,55 @@ def test_interrupted_companion_text_is_flushed_once():
     assert lines == ["Hello there"]
 
 
-async def test_interruption_frame_flushes_partial_companion_text():
+# 伙伴文字与播放对齐。实时模型的文字比对应音频先到，transport.output 只保证文字排在先到的音频之后，
+# 所以测试里直接看对齐器的输出顺序：文字排在哪段音频后面，transport.output 就在那段音频播完时推出它。
+
+
+def tts(text: str) -> TTSTextFrame:
+    frame = TTSTextFrame(text, text_type=TextType.SENTENCE)
+    frame.includes_inter_frame_spaces = True
+    return frame
+
+
+def audio(ms: int) -> TTSAudioRawFrame:
+    return TTSAudioRawFrame(audio=b"\0\0" * 24 * ms, sample_rate=24000, num_channels=1)
+
+
+async def companion_side(frames: list[Frame]) -> tuple[list[str], list[Frame]]:
     lines = []
     recorder = TranscriptRecorder(sink=lambda who, text, at: lines.append(text), clock=FakeClock())
-    tts = TTSTextFrame("Once upon", text_type=TextType.SENTENCE)
-    await run_test(TranscriptTap(recorder, "companion"), frames_to_send=[tts, InterruptionFrame()])
-    assert lines == ["Once upon"]
+    pipeline = Pipeline([SpokenTextAligner(ms_per_char=50), TranscriptTap(recorder, "companion")])
+    down, _ = await run_test(pipeline, frames_to_send=frames)
+    return lines, down
+
+
+async def test_reply_cancelled_before_any_audio_is_not_recorded():
+    lines, down = await companion_side([tts("Nice start."), InterruptionFrame()])
+    assert lines == []
+    assert not any(isinstance(f, TTSTextFrame) for f in down)
+
+
+async def test_reply_with_text_but_no_audio_is_dropped_when_it_ends():
+    lines, _ = await companion_side([tts("Nice start."), LLMFullResponseEndFrame()])
+    assert lines == []
+
+
+async def test_interrupted_reply_keeps_only_the_part_already_played():
+    lines, _ = await companion_side([tts("Hi Probe, "), tts("how are you today?"), audio(600), InterruptionFrame()])
+    assert lines == ["Hi Probe,"]
+
+
+async def test_finished_reply_is_recorded_in_full_even_when_speech_was_faster_than_estimated():
+    lines, _ = await companion_side([tts("Hi Probe, "), tts("how are you?"), audio(300), TTSStoppedFrame(),
+                                     LLMFullResponseEndFrame()])
+    assert lines == ["Hi Probe, how are you?"]
+
+
+async def test_text_goes_out_after_the_audio_it_was_spoken_in():
+    first, second, a1, a2, stop = tts("One. "), tts("Two."), audio(100), audio(200), TTSStoppedFrame()
+    _, down = await companion_side([first, second, a1, a2, stop])
+    order = [f for f in down if f in (first, second, a1, a2, stop)]
+    assert order == [a1, a2, first, second, stop]
 
 
 # 按住说话

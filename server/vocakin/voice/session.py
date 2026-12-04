@@ -1,4 +1,4 @@
-"""一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 传输输出，外加转写旁路和时长闸门。"""
+"""一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
 
 import asyncio
 from dataclasses import dataclass
@@ -25,7 +25,7 @@ from ..instructions import (
     WRAP_UP_MESSAGE,
 )
 from ..models import Provider, TurnMode
-from .transcript import TranscriptRecorder, TranscriptTap
+from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import build_voice_setup
 
 HELP_MESSAGE_TYPE = "help"
@@ -90,6 +90,7 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
         user_aggregator,
         TranscriptTap(recorder, side="child"),
         setup.llm,
+        SpokenTextAligner(),
         transport.output(),
         TranscriptTap(recorder, side="companion"),
         assistant_aggregator,
