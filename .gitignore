@@ -5,9 +5,11 @@ livy_v2.md
 .env
 .env.*
 !.env.example
-data/
+/data/
 __pycache__/
 .venv/
 node_modules/
 dist/
 *.pyc
+.pytest_cache/
+*.tsbuildinfo
