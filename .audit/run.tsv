@@ -1,0 +1,8 @@
+ts	phase	decision	why	evidence	result
+2026-12-04T15:37:32Z	frame	定下完成条件：韩国服务器 HTTPS 上线，孩子在浏览器走完一次完整练习，家长看到周报和预警，探针与浏览器在线上都通过	用户授权推进到孩子可实测	用户消息 2026-12-04	open
+2026-12-04T15:37:32Z	frame	域名 vocakin.orz.md 灰云，WebRTC 加 WebSocket 回退，首版只上 OpenAI，每月 1 张自动补签	四项产品决策由用户选定	AskUserQuestion 回答	decided
+2026-12-04T15:37:32Z	frame	服务器 2 核 1.87GB，可用约 460MB，已有多个站点共用 nginx 443	部署必须不影响现有站点并控制内存	ssh 只读检查	constraint
+2026-12-04T15:37:32Z	design	学习闭环走 architect：fable 与 opus 各出一个独立设计候选	数据结构决定后续分析、记忆、目标、周报	scratchpad/architect/A,B	running
+2026-12-04T15:37:32Z	infra	传输回退与部署打包在独立 worktree 并行开发	与学习闭环改动面基本不重叠	worktree	running
+2026-12-04T15:46:39Z	deploy	核实 DNS：vocakin.orz.md 解析到 43.108.20.246；阿里云 OAuth 档仍刷新失败，改用已有 AK 档 korea-deploy 只读查到实例与防火墙	用户已加记录并重登，需在部署前确认	DoH 查询；ListFirewallRules	DNS ok；防火墙目前无 UDP，待传输方案确定端口范围后开放
+2026-12-04T15:58:13Z	design	学习闭环以候选 B 为基座，嫁接 A 的 10 分钟内接着聊；裁决 10 个开放问题	两个独立候选核心形状一致（不可变报告、推导进度、mem0 infer=False、发件箱、会后删）；B 边界校验更严	docs/architecture/learning-loop.md	decided
