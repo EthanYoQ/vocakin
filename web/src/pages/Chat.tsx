@@ -57,15 +57,19 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
 
   useRTVIClientEvent(RTVIEvent.UserStartedSpeaking, () => dispatch({ type: "userStartedSpeaking" }));
   useRTVIClientEvent(RTVIEvent.UserStoppedSpeaking, () => dispatch({ type: "userStoppedSpeaking" }));
-  useRTVIClientEvent(RTVIEvent.BotStartedSpeaking, () => dispatch({ type: "botStartedSpeaking" }));
+  useRTVIClientEvent(RTVIEvent.BotStartedSpeaking, () => {
+    dispatch({ type: "botStartedSpeaking" });
+    setLines((ls) => [...ls, { speaker: "companion", text: "" }]);
+  });
   useRTVIClientEvent(RTVIEvent.BotStoppedSpeaking, () => dispatch({ type: "botStoppedSpeaking" }));
   useRTVIClientEvent(RTVIEvent.UserTranscript, (data) => {
     if (data.final) setLines((ls) => [...ls, { speaker: "child", text: data.text }]);
   });
+  // 实时服务的伙伴文字是自带空格的增量（服务端 TTSTextFrame.includes_inter_frame_spaces），直接拼接
   useRTVIClientEvent(RTVIEvent.BotOutput, (data) => {
     setLines((ls) => {
       const last = ls.at(-1);
-      if (last?.speaker === "companion") return [...ls.slice(0, -1), { ...last, text: `${last.text} ${data.text}` }];
+      if (last?.speaker === "companion") return [...ls.slice(0, -1), { ...last, text: last.text + data.text }];
       return [...ls, { speaker: "companion", text: data.text }];
     });
   });
@@ -177,7 +181,7 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
       {captionsOn && (
         <section className="card captions">
           {lines.length === 0 && <p className="muted">字幕会显示在这里</p>}
-          {lines.map((l, i) => (
+          {lines.filter((l) => l.text.trim()).map((l, i) => (
             <p key={i} className={l.speaker}>
               <strong>{l.speaker === "child" ? child.nickname : name}：</strong>
               {l.text}

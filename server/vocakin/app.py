@@ -122,8 +122,17 @@ def create_app(settings: config.Settings) -> FastAPI:
     app.state.cipher = cipher
     app.state.settings = settings
 
+    def key_last4(child: Child) -> str | None:
+        # 主密钥换过就解不开，按"未配置"显示，让家长能重新填写
+        if not child.api_key_encrypted:
+            return None
+        try:
+            return mask_key(cipher.decrypt(child.api_key_encrypted))
+        except InvalidToken:
+            return None
+
     def child_view(child: Child) -> ChildView:
-        last4 = mask_key(cipher.decrypt(child.api_key_encrypted)) if child.api_key_encrypted else None
+        last4 = key_last4(child)
         return ChildView(
             id=child.id, nickname=child.nickname, grade=child.grade, username=child.username,
             level=child.level, persona_id=child.persona_id, persona_name=child.persona_name,

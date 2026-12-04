@@ -155,8 +155,20 @@ async def test_push_to_talk_button_emits_user_turn_frames_for_realtime_service()
 
 
 def test_button_messages_map_to_model_notes():
-    assert button_message("help", {"kind": "slower"}) == "[Help button: slower]"
-    assert button_message("help", {"kind": "start_for_me"}) == "[Help button: start for me]"
-    assert button_message("think", {"state": "start"}) == "[Let me think]"
-    assert button_message("help", {"kind": "rm -rf"}) is None
-    assert button_message("push_to_talk", {"state": "start"}) is None
+    def note(msg_type, data):
+        frame = button_message(msg_type, data)
+        return frame and (frame.messages[0]["content"], frame.run_llm)
+
+    assert note("help", {"kind": "slower"}) == ("[Help button: slower]", True)
+    assert note("help", {"kind": "start_for_me"}) == ("[Help button: start for me]", True)
+    assert note("think", {"state": "start"}) == ("[Let me think]", False)
+    assert note("think", {"state": "stop"})[1] is False
+    assert note("help", {"kind": "rm -rf"}) is None
+    assert note("push_to_talk", {"state": "start"}) is None
+
+
+async def test_appended_note_passes_realtime_user_aggregator_unchanged():
+    user_aggregator, _ = LLMContextAggregatorPair(LLMContext(), realtime_service_mode=True)
+    sent = button_message("help", {"kind": "simpler"})
+    down, _ = await run_test(user_aggregator, frames_to_send=[sent])
+    assert sent in down

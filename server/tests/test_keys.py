@@ -69,3 +69,17 @@ async def test_check_key_sends_key_in_header_not_url():
     assert ok.ok and not bad.ok
     assert all("key" not in str(r.url.query) for r in requests)
     assert requests[2].headers["authorization"] == "Bearer sk-1"
+
+
+def test_key_from_old_secret_shows_as_unset_instead_of_crashing(settings, parent_client, child_id, child_client):
+    save_key(parent_client, child_id)
+    other = app_module.KeyCipher("a-different-secret-key-999").encrypt("sk-old-key-xyz")
+    sqlite3.connect(settings.db_path, isolation_level=None).execute(
+        "UPDATE children SET api_key_encrypted = ?", (other,))
+    r = parent_client.get("/api/children")
+    assert r.status_code == 200
+    assert r.json()[0]["api_key_last4"] is None
+    child_client.post("/api/me/persona", json={"persona_id": "pip", "persona_name": "Pip"})
+    r = child_client.get("/api/session/preflight")
+    assert r.status_code == 409
+    assert "无法解密" in r.json()["detail"]

@@ -95,6 +95,8 @@ function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
 }
 
 function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildView) => void }) {
+  const [profile, setProfile] = useState({ nickname: child.nickname, grade: child.grade, username: child.username });
+  const [password, setPassword] = useState("");
   const [minutes, setMinutes] = useState(child.daily_minutes_limit);
   const [turnMode, setTurnMode] = useState<TurnMode>(child.turn_mode);
   const [level, setLevel] = useState<Level>(child.level);
@@ -113,9 +115,10 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
 
   const saveSettings = () =>
     run(async () => {
-      const body = { daily_minutes_limit: minutes, turn_mode: turnMode, level };
+      const body = { ...profile, daily_minutes_limit: minutes, turn_mode: turnMode, level, password: password || undefined };
       onSaved(await api<ChildView>(`/api/children/${child.id}`, { method: "PATCH", body }));
-      setStatus({ ok: true, text: "设置已保存" });
+      setPassword("");
+      setStatus({ ok: true, text: password ? "设置和新密码已保存" : "设置已保存" });
     });
 
   const saveKey = () =>
@@ -138,6 +141,16 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
         {child.nickname} <span className="muted">（{child.username}，{child.grade} 年级）</span>
       </h2>
       <div className="grid">
+        {(["nickname", "grade", "username"] as const).map((key) => (
+          <label key={key}>
+            {{ nickname: "昵称", grade: "年级", username: "登录用户名" }[key]}
+            <input value={profile[key]} onChange={(e) => setProfile({ ...profile, [key]: e.target.value })} />
+          </label>
+        ))}
+        <label>
+          新密码（不改就留空）
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+        </label>
         <label>
           每日时长上限（分钟）
           <input type="number" min={1} max={240} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />

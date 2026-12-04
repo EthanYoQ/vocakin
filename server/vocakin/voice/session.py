@@ -46,13 +46,18 @@ class SessionPlan:
     remaining_seconds: int
 
 
-def button_message(msg_type: str, data: dict | None) -> str | None:
-    """前端按钮消息转成追加给模型的文本，不认识的返回 None。"""
+def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame | None:
+    """前端按钮消息转成追加给模型的文本，不认识的返回 None。
+
+    求助要模型马上回应；"等我想想"只让模型知道，不触发回复，否则按下按钮反而逼伙伴开口。
+    """
     data = data or {}
     if msg_type == HELP_MESSAGE_TYPE:
-        return HELP_MESSAGES.get(data.get("kind"))
+        text = HELP_MESSAGES.get(data.get("kind"))
+        return user_note(text) if text else None
     if msg_type == THINK_MESSAGE_TYPE:
-        return {"start": THINK_START_MESSAGE, "stop": THINK_STOP_MESSAGE}.get(data.get("state"))
+        text = {"start": THINK_START_MESSAGE, "stop": THINK_STOP_MESSAGE}.get(data.get("state"))
+        return user_note(text, run_llm=False) if text else None
     return None
 
 
@@ -61,8 +66,8 @@ def llm_failure_text(provider: Provider) -> str:
     return f"连不上 {name} 语音服务，这次没能开始。请让家长在家长页点「测试 key」检查 key 和网络。"
 
 
-def user_note(text: str) -> LLMMessagesAppendFrame:
-    return LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)
+def user_note(text: str, run_llm: bool = True) -> LLMMessagesAppendFrame:
+    return LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=run_llm)
 
 
 async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database) -> None:
@@ -129,9 +134,9 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
 
     @rtvi.event_handler("on_client_message")
     async def on_client_message(_rtvi, message):
-        text = button_message(message.type, message.data)
-        if text:
-            await worker.queue_frames([user_note(text)])
+        note = button_message(message.type, message.data)
+        if note:
+            await worker.queue_frames([note])
 
     try:
         await runner.run()
