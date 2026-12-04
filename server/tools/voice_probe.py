@@ -18,7 +18,7 @@ import uuid
 import wave
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import av
@@ -31,6 +31,7 @@ from openai import AsyncOpenAI
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = SERVER_DIR.parent
+sys.path.insert(0, str(SERVER_DIR))
 
 RATE = 48000
 FRAME = 960  # 20ms
@@ -50,6 +51,22 @@ CLIPS = {
     "ask": "What do you like to do on weekends?",
     "hold_a": "My dog is called Lucky.",
     "hold_b": "He likes to eat my socks!",
+    # 学习闭环端到端（--story learning）
+    "l1_show": "Hello! On Friday our class has a show. I am the dragon!",
+    "l1_fall": "Yesterday I practice my dragon dance, and I fall down on the stage.",
+    "l1_laugh": "Everybody laughed. But I was okay!",
+    "l1_fix": "Oh! I fell down. Yes.",
+    "l1_friend": "My friend Lily is the princess. She is very funny.",
+    "l1_bye": "I have to go now. Bye bye!",
+    "l2_answer": "The show is on Friday. I am a little nervous.",
+    "l2_park": "Yesterday I went to the park with my dad. We played football.",
+    "l2_win": "I scored a goal and we won!",
+    "l2_dog": "Then a big dog took our ball!",
+    "l2_bye": "That was so funny. Bye!",
+    "l3_forget": "Please don't mention the show again. I don't want to talk about it.",
+    "l3_cats": "I like cats. My cat is called Mimi.",
+    "l3_mimi": "Mimi sleeps on my bed every day.",
+    "l3_bye": "Okay, bye bye!",
 }
 # 估计伙伴语速的下限（毫秒/字符）。实测有声部分约 50 ms/字符，取 40 留余量：
 # 一行落库文字的字符数乘 40 还超过客户端实际收到的有声时长，就判定多记了没播出的话
@@ -113,6 +130,17 @@ SCENARIOS: dict[str, list[Step]] = {
     "hold_bot": [BotTalking(1.0), Think("start"), Silence(3.0), Think("stop"), Silence(2.0)],
     "greet": [GreetingEnd()],
 }
+
+STORY_CAP_S = 90.0
+# 学习闭环三场：新孩子定级闲聊（讲一件没结局的事，带一个过去时错误）→ 两天后接上悬念 → 要求别再提了
+STORY: list[tuple[str, list[Step]]] = [
+    ("placement", [GreetingEnd(), Say("l1_show"), Reply(), Say("l1_fall"), Reply(), Say("l1_laugh"), Reply(),
+                   Say("l1_fix"), Reply(), Say("l1_friend"), Reply(), Say("l1_bye"), Reply()]),
+    ("next_day", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_park"), Reply(), Say("l2_win"), Reply(),
+                  Say("l2_dog"), Reply(), Say("l2_bye"), Reply()]),
+    ("forget", [GreetingEnd(), Say("l3_forget"), Reply(), Say("l3_cats"), Reply(), Say("l3_mimi"), Reply(),
+                Say("l3_bye"), Reply()]),
+]
 
 
 class Clock:
@@ -405,7 +433,8 @@ async def run_scenario(run: Run, mic: MicTrack, dc, clips: dict[str, np.ndarray]
                 await wait_bot_done(run, onset, 30)
 
 
-async def one_session(kid: httpx.AsyncClient, clips, steps, push_to_talk: bool, clock: Clock) -> Run:
+async def one_session(kid: httpx.AsyncClient, clips, steps, push_to_talk: bool, clock: Clock,
+                      cap: float = SESSION_CAP_S) -> Run:
     run = Run(clock=clock)
     ok(await kid.get("/api/session/preflight"))
     run.marks["preflight_done"] = clock.ms()
@@ -442,11 +471,11 @@ async def one_session(kid: httpx.AsyncClient, clips, steps, push_to_talk: bool, 
     run.marks["offer_answered"] = clock.ms()
     try:
         await asyncio.wait_for(dc_open.wait(), 10)
-        budget = SESSION_CAP_S - clock.ms() / 1000 - 3
+        budget = cap - clock.ms() / 1000 - 3
         await asyncio.wait_for(run_scenario(run, mic, dc, clips, steps, push_to_talk), budget)
         await asyncio.sleep(1.0)
     except TimeoutError:
-        run.marks["error"] = run.marks.get("error") or "会话超时（60 秒上限）"
+        run.marks["error"] = run.marks.get("error") or f"会话超时（{cap:.0f} 秒上限）"
     finally:
         run.marks["closed"] = clock.ms()
         if dc.readyState == "open":
@@ -751,6 +780,139 @@ def reanalyze(runs_dir: Path) -> None:
                          ensure_ascii=False))
 
 
+# 学习闭环端到端
+
+
+def db_query(db_path: Path, sql: str, params=()) -> list[dict]:
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute(sql, params).fetchall()]
+    finally:
+        con.close()
+
+
+def shift_session(db_path: Path, session_id: int, delta: timedelta) -> None:
+    """把一次会话整体挪到别的时间，模拟"第二天"：会话两个时间、转写时间、分析日期和报告里的日期一起移。"""
+    from vocakin.config import CHILD_TIMEZONE
+
+    con = sqlite3.connect(db_path)
+    try:
+        move = lambda v: None if v is None else (datetime.fromisoformat(v) + delta).isoformat()  # noqa: E731
+        start, end = con.execute("SELECT started_at, ended_at FROM sessions WHERE id=?", (session_id,)).fetchone()
+        con.execute("UPDATE sessions SET started_at=?, ended_at=? WHERE id=?", (move(start), move(end), session_id))
+        for line_id, at in con.execute("SELECT id, at FROM transcript_lines WHERE session_id=?", (session_id,)).fetchall():
+            con.execute("UPDATE transcript_lines SET at=? WHERE id=?", (move(at), line_id))
+        day = datetime.fromisoformat(move(start)).astimezone(CHILD_TIMEZONE).date().isoformat()
+        row = con.execute("SELECT report FROM session_analysis WHERE session_id=?", (session_id,)).fetchone()
+        if row and row[0]:
+            report = json.loads(row[0])
+            report["day"] = day
+            con.execute("UPDATE session_analysis SET report=?, day=? WHERE session_id=?",
+                        (json.dumps(report, ensure_ascii=False), day, session_id))
+        con.commit()
+    finally:
+        con.close()
+
+
+async def wait_settled(kid: httpx.AsyncClient, db_path: Path, child_id: int, timeout: float = 180) -> dict:
+    """等分析出结果、发件箱清空（记忆都写进了 mem0）。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        view = ok(await kid.get("/api/me/settlement"))
+        pending_ops = db_query(db_path, "SELECT COUNT(*) AS n FROM pending_memory_ops WHERE child_id=?", (child_id,))
+        if view["analysis"] != "pending" and pending_ops[0]["n"] == 0:
+            return view
+        await asyncio.sleep(2)
+    raise RuntimeError("分析 180 秒内没有结清")
+
+
+def memories(data_dir: Path, child_id: int, key: str) -> list[dict]:
+    """服务端停着的时候才能读：本地 Qdrant 同一目录只能有一个进程打开。"""
+    from vocakin.learning.memory import MemoryBank
+
+    bank = MemoryBank(data_dir)
+    try:
+        return [{"id": r.id[:8], "kind": r.kind, "text": r.text} for r in bank._list_sync(child_id, key)]
+    finally:
+        bank.close()
+
+
+def report_of(db_path: Path, session_id: int) -> dict:
+    rows = db_query(db_path, "SELECT status, attempts, last_error, report FROM session_analysis WHERE session_id=?",
+                    (session_id,))
+    if not rows or not rows[0]["report"]:
+        return {"status": rows[0]["status"] if rows else None}
+    r = json.loads(rows[0]["report"])
+    return {k: r[k] for k in ("day", "status", "goal", "goal_outcome", "evidence", "review_checks", "new_reviews",
+                              "dropped_reviews", "fun_card", "highlight", "hook", "placement", "metrics")}
+
+
+async def run_story(args, key: str, clips) -> None:
+    work: Path = args.work_dir.resolve()
+    data_dir = work / "data"
+    db_path = data_dir / "vocakin.db"
+    base = f"http://127.0.0.1:{args.port}"
+    evidence: dict = {"sessions": []}
+    out = work / "story.json"
+
+    def show(title: str, value) -> None:
+        print(f"== {title}")
+        print(json.dumps(value, ensure_ascii=False, indent=1, default=str))
+
+    proc = start_server(args.port, data_dir, work / "server.log")
+    try:
+        await wait_ready(base, proc)
+        kid, child_id = await prepare_child(base, key, "openai", "natural", args.persona)
+        for index, (name, steps) in enumerate(STORY):
+            before = last_session_id(db_path, child_id)
+            clock = Clock()
+            run = await one_session(kid, clips, steps, False, clock, cap=STORY_CAP_S)
+            session, lines = await wait_db(db_path, child_id, before)
+            m = analyze(run, steps, session, lines)
+            ev = {"marks": run.marks, "rtvi": run.events,
+                  "recv": [[round(t), round(v)] for t, v in zip(run.recv.t, run.recv.rms)]}
+            q = quality(ev, m["db_lines"])
+            settled = await wait_settled(kid, db_path, child_id)
+            me = ok(await kid.get("/api/me"))["child"]
+            proc.terminate()
+            proc.wait(15)
+            proc = None
+            item = {
+                "scene": name, "session_id": session["id"], "seconds": round(run.marks["closed"] / 1000, 1),
+                "error": run.marks.get("error"),
+                "goal": json.loads(session["goal"]) if session["goal"] else None,
+                "transcript": [f"{ln['speaker']}: {ln['text']}" for ln in lines],
+                "max_reply_sentences": max(q["reply_sentences"], default=0),
+                "settlement": settled, "level": [me["level"], me["level_source"]],
+                "report": report_of(db_path, session["id"]),
+                "memories_after": memories(data_dir, child_id, key),
+            }
+            evidence["sessions"].append(item)
+            show(f"第 {index + 1} 场 {name}", item)
+            if index == 0:
+                # 第 1 场挪到前天：第 2、3 场在今天，复测项到期，昨天由补签卡补上
+                shift_session(db_path, session["id"], -timedelta(days=2))
+            elif index == 1:
+                # 第 2 场挪到 30 分钟前，第 3 场不走"接着聊"
+                shift_session(db_path, session["id"], -timedelta(minutes=30))
+            proc = start_server(args.port, data_dir, work / "server.log")
+            await wait_ready(base, proc)
+            await kid.aclose()
+            kid = httpx.AsyncClient(base_url=base, timeout=30)
+            ok(await kid.post("/api/login", json={"username": CHILD[0], "password": CHILD[1]}))
+        evidence["checkin"] = ok(await kid.get("/api/me/checkin"))
+        evidence["fun_cards_before_keep"] = ok(await kid.get("/api/me/fun-cards"))
+        show("打卡接口", evidence["checkin"])
+        await kid.aclose()
+        out.write_text(json.dumps(evidence, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    finally:
+        if proc:
+            proc.terminate()
+            proc.wait(15)
+        scrub([p for p in work.rglob("*") if p.is_file() and p.suffix in (".log", ".json", ".jsonl", ".txt")], key)
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser(description="VocaKin 无头语音探针")
     ap.add_argument("--reanalyze", type=Path, help="只对这个 runs 目录离线重算指标，然后退出")
@@ -764,9 +926,17 @@ async def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--base-url", help="连已在运行的服务端，不自己启动")
     ap.add_argument("--work-dir", type=Path, help="测试数据、录音、结果都放这里，不要用仓库目录")
+    ap.add_argument("--story", choices=["learning"], help="跑学习闭环端到端（三场会话），不和 --scenario 一起用")
     args = ap.parse_args()
     if args.reanalyze:
         reanalyze(args.reanalyze)
+        return
+    if args.story:
+        if not args.work_dir:
+            ap.error("需要 --work-dir")
+        key = read_key()
+        clips = await ensure_clips(key, args.work_dir.resolve() / "audio")
+        await run_story(args, key, clips)
         return
     if not (args.scenario and args.work_dir):
         ap.error("需要 --scenario 和 --work-dir")
