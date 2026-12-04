@@ -47,7 +47,13 @@ CLIPS = {
     "pause_b": "...walked into the wrong classroom!",
     "plain": "I played basketball with my friends today.",
     "barge": "Wait, wait!",
+    "ask": "What do you like to do on weekends?",
+    "hold_a": "My dog is called Lucky.",
+    "hold_b": "He likes to eat my socks!",
 }
+# 估计伙伴语速的下限（毫秒/字符）。实测有声部分约 50 ms/字符，取 40 留余量：
+# 一行落库文字的字符数乘 40 还超过客户端实际收到的有声时长，就判定多记了没播出的话
+MIN_MS_PER_CHAR = 40
 TTS_MODEL = "gpt-4o-mini-tts"
 TTS_VOICE = "sage"
 TTS_STYLE = ("Speak like an 8-year-old child who is learning English: a light, young voice, "
@@ -61,8 +67,9 @@ class GreetingEnd:
 
 @dataclass(frozen=True)
 class BotTalking:
-    """等伙伴开口，再过 delay 秒。"""
+    """等伙伴开口，再过 delay 秒。after_child：等孩子上一句之后的那次开口，而不是开场白。"""
     delay: float
+    after_child: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,12 +88,24 @@ class Reply:
     """等伙伴回复并说完。"""
 
 
-Step = GreetingEnd | BotTalking | Say | Silence | Reply
+@dataclass(frozen=True)
+class Think:
+    """按下或松开"等我想想"。"""
+    state: str  # "start" | "stop"
+
+
+Step = GreetingEnd | BotTalking | Say | Silence | Reply | Think
 
 SCENARIOS: dict[str, list[Step]] = {
     "pause": [GreetingEnd(), Say("pause_a"), Silence(2.5), Say("pause_b"), Reply()],
     "plain": [GreetingEnd(), Say("plain"), Reply()],
     "barge": [BotTalking(0.5), Say("barge", interrupt=True), Reply()],
+    # 孩子问问题，伙伴回答到 1.5 秒时打断，看伙伴会不会把回答再说一遍
+    "barge_mid": [GreetingEnd(), Say("ask"), BotTalking(1.5, after_child=True), Say("barge", interrupt=True),
+                  Reply()],
+    # 按住"等我想想"，先说一句完整的话，停 5 秒再续句，然后松开
+    "hold": [GreetingEnd(), Think("start"), Say("hold_a"), Silence(5.0), Say("hold_b"), Silence(0.3),
+             Think("stop"), Reply()],
     "greet": [GreetingEnd()],
 }
 
@@ -349,13 +368,17 @@ async def run_scenario(run: Run, mic: MicTrack, dc, clips: dict[str, np.ndarray]
                 run.marks["greeting_onset"] = onset
                 end = await wait_bot_done(run, onset, 30)
                 run.marks["greeting_end"] = end if end is not None else run.clock.ms()
-            case BotTalking(delay):
-                onset = await wait_until(lambda: run.recv.onset_after(0), 20)
+            case BotTalking(delay, after_child):
+                after = (run.sent.last_voiced() or 0) + 20 if after_child else 0
+                onset = await wait_until(lambda: run.recv.onset_after(after), 20)
                 if onset is None:
                     run.marks["error"] = "20 秒内没听到伙伴开口"
                     return
-                run.marks["greeting_onset"] = onset
+                run.marks["bot_talking_onset" if after_child else "greeting_onset"] = onset
                 await asyncio.sleep(delay)
+            case Think(state):
+                dc.send(rtvi("client-message", {"t": "think", "d": {"state": state}}))
+                run.marks[f"think_{state}"] = run.clock.ms()
             case Say(clip):
                 if push_to_talk and i == says[0]:
                     dc.send(rtvi("client-message", {"t": "push_to_talk", "d": {"state": "start"}}))
@@ -481,6 +504,87 @@ def sentences(text: str) -> int:
     return len([s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()])
 
 
+def intended_responses(rtvi_events: list[dict]) -> list[dict]:
+    """模型每次回复想说的全文：bot-llm-text 按 bot-llm-started/stopped 分组。
+
+    这些文字在模型生成时就发出，不受打断和对齐影响，所以修复前后的句数、重说判定可比。
+    """
+    out, cur = [], None
+    for e in rtvi_events:
+        kind = e["type"]
+        if kind == "bot-llm-text":
+            if cur is None:
+                cur = {"t": e["t"], "parts": []}
+            cur["parts"].append((e["data"] or {}).get("text", ""))
+        elif kind == "bot-llm-started" and cur is None:
+            cur = {"t": e["t"], "parts": []}
+        elif kind == "bot-llm-stopped" and cur is not None:
+            text = "".join(cur["parts"]).strip()
+            if text:
+                out.append({"t": round(cur["t"]), "text": text, "sentences": sentences(text)})
+            cur = None
+    return out
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower().replace("’", "'"))
+
+
+def is_repeat(before: str, after: str) -> bool:
+    """被打断后又把刚才的话说一遍：开头两个词相同（如再打一次招呼），或词集合重合度不低于一半。"""
+    a, b = _words(before), _words(after)
+    if not a or not b:
+        return False
+    return a[:2] == b[:2] or len(set(a) & set(b)) / len(set(a) | set(b)) >= 0.5
+
+
+def voiced_ms(recv: list[list[float]], start: float, end: float) -> int:
+    return 20 * sum(1 for t, v in recv if start < t <= end and v >= VOICED_RMS)
+
+
+def quality(ev: dict, db_lines: list[dict]) -> dict:
+    """伙伴说话质量与落库一致性。ev 是 events.json 的内容，db_lines 带 t_ms。新旧数据共用。"""
+    rtvi_events, recv, marks = ev["rtvi"], ev.get("recv"), ev["marks"]
+    responses = intended_responses(rtvi_events)
+    q: dict = {"responses": responses, "reply_sentences": [r["sentences"] for r in responses[1:]]}
+
+    # 打断后的下一次回复是不是在重说被打断的那句
+    barge = [t for t, v, lb in ev.get("sent", []) if lb == "barge" and v >= VOICED_RMS]
+    if not barge and "sent" not in ev:
+        # 早期数据没记录孩子音频，用服务端听出孩子开口的时刻代替
+        barge = [e["t"] for e in rtvi_events if e["type"] == "user-started-speaking"]
+    if barge:
+        cut = barge[0]
+        before = [r for r in responses if r["t"] < cut]
+        after = [r for r in responses if r["t"] > cut]
+        if before and after:
+            q["repeat_after_barge"] = is_repeat(before[-1]["text"], after[0]["text"])
+
+    if recv is None:
+        return q
+    # 每行伙伴落库文字，对照它之前客户端实际收到的有声音频
+    lines, prev = [], 0.0
+    for ln in db_lines:
+        if ln["speaker"] != "companion":
+            continue
+        heard = voiced_ms(recv, prev, ln["t_ms"] + 300)
+        lines.append({"text": ln["text"], "voiced_ms": heard,
+                      "over_recorded": len(ln["text"]) * MIN_MS_PER_CHAR > heard})
+        prev = ln["t_ms"] + 300
+    q["companion_lines"] = lines
+    q["over_recorded_lines"] = sum(1 for ln in lines if ln["over_recorded"])
+
+    if "think_start" in marks:
+        start, stop = marks["think_start"], marks.get("think_stop", marks["closed"])
+        q["hold"] = {
+            "hold_ms": round(stop - start),
+            "bot_voiced_ms": voiced_ms(recv, start, stop),
+            "bot_llm_started": any(e["type"] == "bot-llm-started" and start <= e["t"] <= stop
+                                   for e in rtvi_events),
+        }
+    return q
+
+
 def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
     r = lambda v: None if v is None else round(v)  # noqa: E731
     m: dict = {"error": run.marks.get("error")}
@@ -563,9 +667,7 @@ def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
     m["db_lines"] = [{"speaker": ln["speaker"], "text": ln["text"],
                       "t_ms": r(run.clock.wall_to_ms(datetime.fromisoformat(ln["at"])))} for ln in db_lines]
     m["db_child_lines"] = sum(1 for ln in db_lines if ln["speaker"] == "child")
-    m["companion_turns"] = [{"text": ln["text"], "sentences": sentences(ln["text"]),
-                             "ends_with_question": ln["text"].rstrip().endswith("?")}
-                            for ln in db_lines if ln["speaker"] == "companion"]
+    m["companion_turns"] = [{"text": ln["text"]} for ln in db_lines if ln["speaker"] == "companion"]
     return m
 
 
@@ -591,10 +693,16 @@ def summary_line(name: str, mode: str, m: dict) -> str:
                      else "无效（停在句间）")
             parts.append(f"打断：服务端 {it['rtvi_user_started_from_child_start_ms']}ms 听出孩子开口，"
                          f"{it['rtvi_bot_stopped_from_child_start_ms']}ms 停止发声，客户端音频停止 {audio}")
-    replies = m["companion_turns"][1:] if len(m["companion_turns"]) > 1 else []
-    for t in replies:
-        parts.append(f"回复 {t['sentences']} 句{'，问句收尾' if t['ends_with_question'] else '，非问句收尾'}")
-    parts.append(f"落库 孩子{m['db_child_lines']}行/伙伴{len(m['companion_turns'])}行")
+    q = m["quality"]
+    if q["reply_sentences"]:
+        parts.append(f"回复句数 {q['reply_sentences']}")
+    if "repeat_after_barge" in q:
+        parts.append("打断后重说" if q["repeat_after_barge"] else "打断后没有重说")
+    if "hold" in q:
+        h = q["hold"]
+        parts.append(f"按住 {h['hold_ms']}ms 内伙伴{'出声 ' + str(h['bot_voiced_ms']) + 'ms' if h['bot_voiced_ms'] else '没出声'}"
+                     f"{'，开始过生成' if h['bot_llm_started'] else ''}")
+    parts.append(f"落库 孩子{m['db_child_lines']}行/伙伴{len(m['companion_turns'])}行，多记 {q['over_recorded_lines']} 行")
     return " ".join(parts)
 
 
@@ -615,9 +723,24 @@ def scrub(paths: list[Path], key: str) -> None:
     print("产物 key 检查完成")
 
 
+def reanalyze(runs_dir: Path) -> None:
+    """用现有的 events.json 和 metrics.json 重算质量指标，不联网。用来给旧数据补新指标做前后对比。"""
+    for run_dir in sorted(d for d in runs_dir.iterdir() if (d / "events.json").exists()):
+        ev = json.loads((run_dir / "events.json").read_text(encoding="utf-8"))
+        m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+        q = quality(ev, m["db_lines"])
+        lines = q.get("companion_lines")
+        print(json.dumps({"run": run_dir.name, "scenario": m["scenario"], "reply_sentences": q["reply_sentences"],
+                          "repeat_after_barge": q.get("repeat_after_barge"), "hold": q.get("hold"),
+                          "companion_lines": None if lines is None else len(lines),
+                          "over_recorded": None if lines is None else [ln for ln in lines if ln["over_recorded"]]},
+                         ensure_ascii=False))
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser(description="VocaKin 无头语音探针")
-    ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS), required=True,
+    ap.add_argument("--reanalyze", type=Path, help="只对这个 runs 目录离线重算指标，然后退出")
+    ap.add_argument("--scenario", action="append", choices=sorted(SCENARIOS),
                     help="可重复给出，按顺序执行")
     ap.add_argument("--runs", type=int, default=1, help="每个场景跑几次")
     ap.add_argument("--turn-mode", choices=["natural", "push_to_talk"], default="natural")
@@ -626,8 +749,13 @@ async def main() -> None:
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--base-url", help="连已在运行的服务端，不自己启动")
-    ap.add_argument("--work-dir", type=Path, required=True, help="测试数据、录音、结果都放这里，不要用仓库目录")
+    ap.add_argument("--work-dir", type=Path, help="测试数据、录音、结果都放这里，不要用仓库目录")
     args = ap.parse_args()
+    if args.reanalyze:
+        reanalyze(args.reanalyze)
+        return
+    if not (args.scenario and args.work_dir):
+        ap.error("需要 --scenario 和 --work-dir")
     if args.provider != "openai":
         raise SystemExit("目前只支持 openai：Gemini key 来源和孩子语音生成都还没接")
 
@@ -656,22 +784,24 @@ async def main() -> None:
                 run = await one_session(kid, clips, steps, args.turn_mode == "push_to_talk", clock)
                 session, lines = await wait_db(db_path, child_id, before)
                 m = analyze(run, steps, session, lines)
+                ev = {"marks": run.marks, "rtvi": run.events,
+                      "sent": [[round(t), round(v), lb] for t, v, lb in zip(run.sent.t, run.sent.rms, run.sent.label)],
+                      "recv": [[round(t), round(v)] for t, v in zip(run.recv.t, run.recv.rms)]}
+                m["quality"] = quality(ev, m["db_lines"])
                 result = {"scenario": name, "turn_mode": args.turn_mode, "persona": args.persona,
                           "label": args.label, "run": i + 1, "started": clock.wall0.isoformat(), **m}
                 (run_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                (run_dir / "events.json").write_text(json.dumps(
-                    {"marks": run.marks, "rtvi": run.events,
-                     "sent": [[round(t), round(v), lb] for t, v, lb in zip(run.sent.t, run.sent.rms, run.sent.label)],
-                     "recv": [[round(t), round(v)] for t, v in zip(run.recv.t, run.recv.rms)]},
-                    ensure_ascii=False, indent=1), encoding="utf-8")
+                (run_dir / "events.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1), encoding="utf-8")
                 if run.bot_pcm:
                     write_wav(run_dir / "bot.wav", np.concatenate(run.bot_pcm), RATE)
                 with open(work / "results.jsonl", "a", encoding="utf-8") as f:
                     f.write(json.dumps(result, ensure_ascii=False) + "\n")
                 outputs += [run_dir / "metrics.json", run_dir / "events.json"]
                 print(summary_line(name, args.turn_mode, m))
-                for t in m["companion_turns"]:
-                    print(f"    伙伴：{t['text']}")
+                for r in m["quality"]["responses"]:
+                    print(f"    伙伴想说：{r['text']}")
+                for ln in m["quality"]["companion_lines"]:
+                    print(f"    伙伴落库：{ln['text']}（有声 {ln['voiced_ms']}ms{'，多记' if ln['over_recorded'] else ''}）")
                 print(f"    孩子转写：{m['rtvi_user_transcripts']}")
         await kid.aclose()
     finally:
