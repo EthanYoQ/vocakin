@@ -1,11 +1,12 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pipecat.transports.smallwebrtc.request_handler import (
@@ -14,13 +15,21 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 from pydantic import BaseModel, Field
+from starlette.requests import HTTPConnection
 
 from . import config
 from .db import Database, now_utc
 from .instructions import build_instructions
 from .keycheck import check_key
 from .usage import remaining_seconds_today, start_of_day
-from .voice.session import OneSessionPerChild, SessionPlan, run_session
+from .voice.session import (
+    OneSessionPerChild,
+    SessionHandle,
+    SessionPlan,
+    run_session,
+    webrtc_transport,
+    websocket_transport,
+)
 from .models import Child, Level, Parent, Persona, Provider, Role, TurnMode
 from .personas import personas
 from .security import (
@@ -140,7 +149,7 @@ def create_app(settings: config.Settings) -> FastAPI:
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode,
         )
 
-    def current_identity(request: Request) -> tuple[Role, int]:
+    def current_identity(request: HTTPConnection) -> tuple[Role, int]:
         token = request.cookies.get(config.SESSION_COOKIE)
         found = db.lookup_token(hash_session_token(token)) if token else None
         if not found:
@@ -166,6 +175,10 @@ def create_app(settings: config.Settings) -> FastAPI:
         if not child:
             raise HTTPException(404, "找不到这个孩子账户")
         return child
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"ok": True}
 
     # 登录
 
@@ -318,6 +331,12 @@ def create_app(settings: config.Settings) -> FastAPI:
             raise HTTPException(500, "语音连接建立失败")
         return answer
 
+    async def supervise(child_id: int, handle: SessionHandle, plan: SessionPlan, transport) -> None:
+        try:
+            await run_session(transport, plan, db, handle)
+        finally:
+            live_sessions.release(child_id, handle)
+
     @app.post("/api/offer")
     async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
                     child: Annotated[Child, Depends(require_child)]) -> dict:
@@ -330,15 +349,9 @@ def create_app(settings: config.Settings) -> FastAPI:
             # 旧会话已结束并落库，这时算的剩余时长才包含它
             plan = plan_session(child)
 
-            async def supervised(connection) -> None:
-                try:
-                    await run_session(connection, plan, db, handle)
-                finally:
-                    live_sessions.release(child.id, handle)
-
             def start(connection) -> None:
-                handle.connection = connection
-                background_tasks.add_task(supervised, connection)
+                handle.disconnect = connection.disconnect
+                background_tasks.add_task(supervise, child.id, handle, plan, webrtc_transport(connection))
 
             return await negotiate(request, child, on_new=start)
 
@@ -348,6 +361,38 @@ def create_app(settings: config.Settings) -> FastAPI:
         check_pc_owner(request.pc_id, child)
         await webrtc.handle_patch_request(request)
         return {"status": "success"}
+
+    def same_origin(conn: HTTPConnection) -> bool:
+        # 浏览器跨站发起的 WebSocket 也会带上同站 Cookie，所以只认本站页面发起的连接
+        origin = conn.headers.get("origin")
+        return bool(origin) and urlsplit(origin).netloc == conn.headers.get("host")
+
+    @app.websocket("/api/ws")
+    async def websocket_session(websocket: WebSocket) -> None:
+        """WebRTC 连不上时的备用线路：音频和 RTVI 消息都走这条 WebSocket，会话逻辑与 /api/offer 相同。
+
+        先接受连接再检查，这样拒绝原因能随关闭帧送到浏览器（关闭码 4000 + HTTP 状态码）。
+        """
+        async def close_socket() -> None:
+            with suppress(RuntimeError):  # 传输收尾时可能已经关过
+                await websocket.close()
+
+        await websocket.accept()
+        try:
+            if not same_origin(websocket):
+                raise HTTPException(403, "请从 VocaKin 页面进入聊天")
+            child = require_child(current_identity(websocket))
+            async with live_sessions.claim(child.id) as handle:
+                plan = plan_session(child)
+                transport = websocket_transport(websocket)
+                handle.disconnect = close_socket
+        except HTTPException as e:
+            await websocket.close(code=4000 + e.status_code, reason=e.detail)
+            return
+        try:
+            await supervise(child.id, handle, plan, transport)
+        finally:
+            await close_socket()
 
     return app
 
