@@ -6,3 +6,5 @@ ts	phase	decision	why	evidence	result
 2026-12-04T15:37:32Z	infra	传输回退与部署打包在独立 worktree 并行开发	与学习闭环改动面基本不重叠	worktree	running
 2026-12-04T15:46:39Z	deploy	核实 DNS：vocakin.orz.md 解析到 43.108.20.246；阿里云 OAuth 档仍刷新失败，改用已有 AK 档 korea-deploy 只读查到实例与防火墙	用户已加记录并重登，需在部署前确认	DoH 查询；ListFirewallRules	DNS ok；防火墙目前无 UDP，待传输方案确定端口范围后开放
 2026-12-04T15:58:13Z	design	学习闭环以候选 B 为基座，嫁接 A 的 10 分钟内接着聊；裁决 10 个开放问题	两个独立候选核心形状一致（不可变报告、推导进度、mem0 infer=False、发件箱、会后删）；B 边界校验更严	docs/architecture/learning-loop.md	decided
+2026-12-04T16:33:58Z	infra	部署分支复核通过（64+14 测试、无 key、deploy.sh 只写自己的站点文件）；放行 UDP 40000-40100	WebRTC 端口已限定在该范围；用户授权部署	infra/transport-deploy 61d032d；FirewallId 1b672859	verified；合并等学习闭环提交完成
+2026-12-04T16:33:58Z	infra	记下风险：直连路径依赖 c.daily.co 的脚本，大陆可能不可达，每次多等约 8 秒才走备用	大陆孩子是目标用户	子代理报告 1 项	open，合并后做只用 getUserMedia 的媒体管理器
