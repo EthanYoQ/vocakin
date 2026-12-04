@@ -20,7 +20,7 @@ from .db import Database, now_utc
 from .instructions import build_instructions
 from .keycheck import check_key
 from .usage import remaining_seconds_today, start_of_day
-from .voice.session import SessionPlan, run_session
+from .voice.session import OneSessionPerChild, SessionPlan, run_session
 from .models import Child, Level, Parent, Persona, Provider, Role, TurnMode
 from .personas import personas
 from .security import (
@@ -110,6 +110,7 @@ def create_app(settings: config.Settings) -> FastAPI:
 
     webrtc = SmallWebRTCRequestHandler()
     pc_owners: dict[str, int] = {}
+    live_sessions = OneSessionPerChild()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -301,12 +302,7 @@ def create_app(settings: config.Settings) -> FastAPI:
         if pc_id and pc_owners.get(pc_id, child.id) != child.id:
             raise HTTPException(403, "这不是你的语音连接")
 
-    @app.post("/api/offer")
-    async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
-                    child: Annotated[Child, Depends(require_child)]) -> dict:
-        check_pc_owner(request.pc_id, child)
-        plan = None if request.pc_id in pc_owners else plan_session(child)
-
+    async def negotiate(request: SmallWebRTCRequest, child: Child, on_new=None) -> dict:
         async def on_connection(connection) -> None:
             pc_owners[connection.pc_id] = child.id
 
@@ -314,13 +310,37 @@ def create_app(settings: config.Settings) -> FastAPI:
             async def forget(conn) -> None:
                 pc_owners.pop(conn.pc_id, None)
 
-            if plan:
-                background_tasks.add_task(run_session, connection, plan, db)
+            if on_new:
+                on_new(connection)
 
         answer = await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
         if answer is None:
             raise HTTPException(500, "语音连接建立失败")
         return answer
+
+    @app.post("/api/offer")
+    async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
+                    child: Annotated[Child, Depends(require_child)]) -> dict:
+        check_pc_owner(request.pc_id, child)
+        if request.pc_id in pc_owners:
+            # 已有连接的重新协商，不是新会话
+            return await negotiate(request, child)
+
+        async with live_sessions.claim(child.id) as handle:
+            # 旧会话已结束并落库，这时算的剩余时长才包含它
+            plan = plan_session(child)
+
+            async def supervised(connection) -> None:
+                try:
+                    await run_session(connection, plan, db, handle)
+                finally:
+                    live_sessions.release(child.id, handle)
+
+            def start(connection) -> None:
+                handle.started = True
+                background_tasks.add_task(supervised, connection)
+
+            return await negotiate(request, child, on_new=start)
 
     @app.patch("/api/offer")
     async def ice_candidate(request: SmallWebRTCPatchRequest,

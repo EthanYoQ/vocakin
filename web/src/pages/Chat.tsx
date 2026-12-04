@@ -76,7 +76,7 @@ function ChatRoom({ child, onChangePersona }: { child: ChildView; onChangePerson
   // 服务端的中文说明优先；通用 RTVI 错误只在还没有说明时显示
   useRTVIClientEvent(RTVIEvent.ServerMessage, (data) => {
     const msg = data as { kind?: string; message?: string };
-    if (msg.kind === "session_error" && msg.message) setError(msg.message);
+    if ((msg.kind === "session_error" || msg.kind === "session_replaced") && msg.message) setError(msg.message);
   });
   useRTVIClientEvent(RTVIEvent.Error, (message) => {
     const data = message.data as { error?: string } | undefined;

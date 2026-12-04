@@ -1,6 +1,7 @@
 """一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from loguru import logger
@@ -31,6 +32,8 @@ from .services import build_voice_setup
 HELP_MESSAGE_TYPE = "help"
 THINK_MESSAGE_TYPE = "think"
 SESSION_ERROR_KIND = "session_error"
+SESSION_REPLACED_KIND = "session_replaced"
+SESSION_REPLACED_TEXT = "你在别的页面开始了新的聊天，这里先结束啦。"
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,47 @@ class SessionPlan:
     voice: str
     turn_mode: TurnMode
     remaining_seconds: int
+
+
+class SessionHandle:
+    """一个孩子正在进行的会话。新会话要开始时，通过它让旧会话收尾，并等它把时长落库。"""
+
+    def __init__(self):
+        self.stop_requested = asyncio.Event()
+        self.ended = asyncio.Event()
+        self.started = False
+
+
+class OneSessionPerChild:
+    """同一个孩子同一时间只留一个会话：新会话开始前先结束旧会话。
+
+    用每个孩子一把锁把"结束旧会话、算剩余时长、建新连接"串起来，并发的 offer 不会同时通过检查。
+    """
+
+    STOP_TIMEOUT_SECONDS = 5
+
+    def __init__(self):
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._live: dict[int, SessionHandle] = {}
+
+    @asynccontextmanager
+    async def claim(self, child_id: int):
+        async with self._locks.setdefault(child_id, asyncio.Lock()):
+            old = self._live.pop(child_id, None)
+            if old and old.started:
+                old.stop_requested.set()
+                try:
+                    await asyncio.wait_for(old.ended.wait(), self.STOP_TIMEOUT_SECONDS)
+                except TimeoutError:
+                    logger.warning(f"孩子 {child_id} 的旧会话 {self.STOP_TIMEOUT_SECONDS} 秒内没有结束")
+            handle = SessionHandle()
+            yield handle
+            if handle.started:
+                self._live[child_id] = handle
+
+    def release(self, child_id: int, handle: SessionHandle) -> None:
+        if self._live.get(child_id) is handle:
+            del self._live[child_id]
 
 
 def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame | None:
@@ -70,7 +114,16 @@ def user_note(text: str, run_llm: bool = True) -> LLMMessagesAppendFrame:
     return LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=run_llm)
 
 
-async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database) -> None:
+async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database,
+                      handle: SessionHandle) -> None:
+    try:
+        await _run_session(connection, plan, db, handle)
+    finally:
+        handle.ended.set()
+
+
+async def _run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database,
+                       handle: SessionHandle) -> None:
     session = db.start_session(plan.child_id, now_utc())
     recorder = TranscriptRecorder(
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),
@@ -111,7 +164,15 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
         await asyncio.sleep(config.WRAP_UP_GRACE_SECONDS)
         await worker.end(reason="daily_limit")
 
+    async def replaced_watch() -> None:
+        await handle.stop_requested.wait()
+        logger.info(f"孩子 {plan.child_id} 开了新会话，结束会话 {session.id}")
+        await rtvi.send_server_message({"kind": SESSION_REPLACED_KIND, "message": SESSION_REPLACED_TEXT})
+        await asyncio.sleep(0.3)  # 让提示先发出去
+        await runner.cancel()
+
     guard: asyncio.Task | None = None
+    watch = asyncio.create_task(replaced_watch())
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(_transport, _client):
@@ -142,6 +203,7 @@ async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: 
     try:
         await runner.run()
     finally:
+        watch.cancel()
         if guard:
             guard.cancel()
         recorder.close()
