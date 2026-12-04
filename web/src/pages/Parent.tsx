@@ -1,0 +1,196 @@
+import { KeyRound, PlugZap, Save, UserPlus } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { api, type ChildView, errorText, LEVELS, type Level, type Provider, type TurnMode } from "../api";
+
+const PROVIDER_LABELS: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini" };
+const TURN_MODE_LABELS: Record<TurnMode, string> = { natural: "自然对话", push_to_talk: "按住说话" };
+
+export function ParentPage() {
+  const [children, setChildren] = useState<ChildView[]>([]);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setChildren(await api<ChildView[]>("/api/children"));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const replace = (updated: ChildView) => setChildren((cs) => cs.map((c) => (c.id === updated.id ? updated : c)));
+
+  return (
+    <main className="page stack">
+      {error && <p className="error">{error}</p>}
+      {children.map((c) => (
+        <ChildCard key={c.id} child={c} onSaved={replace} />
+      ))}
+      <NewChildForm onCreated={(c) => setChildren((cs) => [...cs, c])} />
+    </main>
+  );
+}
+
+function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
+  const empty = { nickname: "", grade: "", username: "", password: "", level: "L1" as Level };
+  const [form, setForm] = useState(empty);
+  const [error, setError] = useState("");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    try {
+      onCreated(await api<ChildView>("/api/children", { body: form }));
+      setForm(empty);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const field = (key: keyof typeof empty) => ({
+    value: form[key],
+    onChange: (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value }),
+  });
+
+  return (
+    <form className="card stack" onSubmit={submit}>
+      <h2>新建孩子账户</h2>
+      <div className="grid">
+        <label>
+          昵称（发给模型的只有昵称）
+          <input {...field("nickname")} />
+        </label>
+        <label>
+          年级
+          <input {...field("grade")} placeholder="例如 4" />
+        </label>
+        <label>
+          登录用户名
+          <input {...field("username")} />
+        </label>
+        <label>
+          登录密码（至少 6 位）
+          <input type="password" {...field("password")} />
+        </label>
+        <label>
+          英语等级
+          <select {...field("level")}>
+            {LEVELS.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="primary" type="submit">
+          <UserPlus size={18} /> 创建
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildView) => void }) {
+  const [minutes, setMinutes] = useState(child.daily_minutes_limit);
+  const [turnMode, setTurnMode] = useState<TurnMode>(child.turn_mode);
+  const [level, setLevel] = useState<Level>(child.level);
+  const [provider, setProvider] = useState<Provider>(child.provider);
+  const [apiKey, setApiKey] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const run = async (action: () => Promise<void>) => {
+    setStatus(null);
+    try {
+      await action();
+    } catch (e) {
+      setStatus({ ok: false, text: errorText(e) });
+    }
+  };
+
+  const saveSettings = () =>
+    run(async () => {
+      const body = { daily_minutes_limit: minutes, turn_mode: turnMode, level };
+      onSaved(await api<ChildView>(`/api/children/${child.id}`, { method: "PATCH", body }));
+      setStatus({ ok: true, text: "设置已保存" });
+    });
+
+  const saveKey = () =>
+    run(async () => {
+      const body = { provider, api_key: apiKey };
+      onSaved(await api<ChildView>(`/api/children/${child.id}/key`, { method: "PUT", body }));
+      setApiKey("");
+      setStatus({ ok: true, text: "key 已加密保存，可以点测试" });
+    });
+
+  const testKey = () =>
+    run(async () => {
+      const r = await api<{ ok: boolean; message: string }>(`/api/children/${child.id}/key/test`, { method: "POST" });
+      setStatus({ ok: r.ok, text: r.message });
+    });
+
+  return (
+    <section className="card stack">
+      <h2>
+        {child.nickname} <span className="muted">（{child.username}，{child.grade} 年级）</span>
+      </h2>
+      <div className="grid">
+        <label>
+          每日时长上限（分钟）
+          <input type="number" min={1} max={240} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
+        </label>
+        <label>
+          对话模式
+          <select value={turnMode} onChange={(e) => setTurnMode(e.target.value as TurnMode)}>
+            {Object.entries(TURN_MODE_LABELS).map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          英语等级
+          <select value={level} onChange={(e) => setLevel(e.target.value as Level)}>
+            {LEVELS.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="row">
+        <button onClick={saveSettings}>
+          <Save size={18} /> 保存设置
+        </button>
+      </div>
+      <div className="grid">
+        <label>
+          模型厂商
+          <select value={provider} onChange={(e) => setProvider(e.target.value as Provider)}>
+            {Object.entries(PROVIDER_LABELS).map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          API key {child.api_key_last4 ? `（当前 ${PROVIDER_LABELS[child.provider]}，末 4 位 ${child.api_key_last4}）` : "（未配置）"}
+          <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" />
+        </label>
+      </div>
+      <div className="row">
+        <button onClick={saveKey} disabled={apiKey.length < 8}>
+          <KeyRound size={18} /> 保存 key
+        </button>
+        <button onClick={testKey} disabled={!child.api_key_last4}>
+          <PlugZap size={18} /> 测试 key
+        </button>
+      </div>
+      {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+    </section>
+  );
+}
