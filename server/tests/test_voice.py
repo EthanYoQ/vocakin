@@ -175,6 +175,16 @@ async def test_finished_reply_is_recorded_in_full_even_when_speech_was_faster_th
     assert lines == ["Hi Probe, how are you?"]
 
 
+async def test_each_reply_becomes_one_line_at_its_tts_stop():
+    # 收尾看和文字同序的 TTSStoppedFrame。BotStoppedSpeakingFrame 是系统帧，会越过旁路队列里还没处理的
+    # 最后几个字，用它收尾会把一句话拆成两行
+    lines = []
+    recorder = TranscriptRecorder(sink=lambda who, text, at: lines.append(text), clock=FakeClock())
+    await run_test(TranscriptTap(recorder, "companion"),
+                   frames_to_send=[tts("Hi."), TTSStoppedFrame(), tts("Bye."), TTSStoppedFrame()])
+    assert lines == ["Hi.", "Bye."]
+
+
 async def test_text_goes_out_after_the_audio_it_was_spoken_in():
     first, second, a1, a2, stop = tts("One. "), tts("Two."), audio(100), audio(200), TTSStoppedFrame()
     _, down = await companion_side([first, second, a1, a2, stop])

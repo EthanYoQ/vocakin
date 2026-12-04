@@ -16,7 +16,6 @@ from collections.abc import Callable
 from datetime import datetime
 
 from pipecat.frames.frames import (
-    BotStoppedSpeakingFrame,
     CancelFrame,
     EndFrame,
     Frame,
@@ -105,8 +104,9 @@ class TranscriptTap(FrameProcessor):
             match frame:
                 case TTSTextFrame():
                     r.companion_text(frame.text, frame.includes_inter_frame_spaces)
-                case (BotStoppedSpeakingFrame() | InterruptionFrame() | LLMFullResponseEndFrame()
+                case (TTSStoppedFrame() | LLMFullResponseEndFrame() | InterruptionFrame()
                       | EndFrame() | CancelFrame()):
+                    # 不用 BotStoppedSpeakingFrame：它是系统帧，会越过队列里还没处理的最后几个字。
                     # Gemini 被打断时不发 LLMFullResponseEndFrame，所以打断也要收尾
                     r.flush_companion()
         await self.push_frame(frame, direction)
