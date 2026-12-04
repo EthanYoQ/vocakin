@@ -65,4 +65,3 @@ class Persona:
     voice_openai: str
     voice_gemini: str
     suitable_levels: tuple[Level, ...]
-    avatar_set: dict[str, str]

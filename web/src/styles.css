@@ -41,14 +41,18 @@ h2 { margin: 0 0 8px; font-size: 18px; }
 .persona { flex-direction: column; align-items: stretch; text-align: left; gap: 8px; padding: 12px; }
 .persona.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .portrait {
-  border-radius: 14px; color: #fff; aspect-ratio: 1; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 6px; transition: transform 0.2s;
+  margin: 0; border-radius: 14px; aspect-ratio: 1; position: relative; overflow: hidden;
+  background: #fff7ec; transition: transform 0.2s, box-shadow 0.2s;
 }
-.portrait-name { font-size: 22px; font-weight: 700; }
-.portrait-state { font-size: 14px; opacity: 0.9; }
+.portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.portrait-state {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  font-size: 13px; padding: 2px 10px; border-radius: 999px; background: rgba(0,0,0,0.45); color: #fff;
+}
+.persona .portrait-state { display: none; }
 .chat .stage { display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .chat .stage .portrait { width: min(320px, 80vw); }
-.portrait-listening { transform: scale(1.03); }
+.portrait-listening { transform: scale(1.03); box-shadow: 0 0 0 4px var(--accent-soft); }
 .portrait-speaking { animation: talk 0.6s ease-in-out infinite alternate; }
 .portrait-encouraging { transform: rotate(-3deg); }
 @keyframes talk { from { transform: scale(1); } to { transform: scale(1.05); } }

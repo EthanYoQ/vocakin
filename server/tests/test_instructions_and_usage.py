@@ -13,16 +13,17 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 def make_child(**overrides) -> Child:
     base = dict(id=1, nickname="Kiki", grade="4", username="kiki", password_hash="x", level="L2",
-                persona_id="bolt", persona_name="Beep", provider="openai", api_key_encrypted=None,
+                persona_id="kai", persona_name="Beep", provider="openai", api_key_encrypted=None,
                 daily_minutes_limit=30, turn_mode="natural")
     return Child(**{**base, **overrides})
 
 
 def test_build_instructions_fills_every_placeholder():
-    text = build_instructions(make_child(), personas()["bolt"], [], "Tell one story about school.")
+    text = build_instructions(make_child(), personas()["kai"], [], "Tell one story about school.")
     assert "{{" not in text
     assert "Your name is Beep." in text
-    assert "little robot" in text
+    assert "12-year-old boy" in text
+    assert "You are Kai" not in text
     assert "Kiki" in text and "grade 4" in text and "level is L2" in text
     assert NO_MEMORIES in text
     assert "Today's small goal: Tell one story about school." in text

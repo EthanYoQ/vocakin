@@ -93,12 +93,11 @@ class PersonaView(BaseModel):
     default_name: str
     intro_line: str
     suitable_levels: list[Level]
-    avatar_set: dict[str, str]
 
 
 def persona_view(p: Persona) -> PersonaView:
     return PersonaView(id=p.id, default_name=p.default_name, intro_line=p.intro_line,
-                       suitable_levels=list(p.suitable_levels), avatar_set=p.avatar_set)
+                       suitable_levels=list(p.suitable_levels))
 
 
 def create_app(settings: config.Settings) -> FastAPI:

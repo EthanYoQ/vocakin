@@ -24,7 +24,6 @@ export interface PersonaView {
   default_name: string;
   intro_line: string;
   suitable_levels: Level[];
-  avatar_set: Record<string, string>;
 }
 
 export type Me = { role: "parent"; username: string } | { role: "child"; child: ChildView };

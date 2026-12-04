@@ -63,8 +63,8 @@ def test_logout_invalidates_cookie(parent_client):
 
 def test_child_picks_and_renames_persona(child_client):
     ids = [p["id"] for p in child_client.get("/api/personas").json()]
-    assert ids == ["pip", "momo", "bolt", "luna", "leo", "nova"]
-    r = child_client.post("/api/me/persona", json={"persona_id": "bolt", "persona_name": "Beep"})
-    assert r.json()["persona_id"] == "bolt"
+    assert ids == ["pip", "momo", "kai", "luna", "leo", "iris"]
+    r = child_client.post("/api/me/persona", json={"persona_id": "kai", "persona_name": "Beep"})
+    assert r.json()["persona_id"] == "kai"
     assert r.json()["persona_name"] == "Beep"
     assert child_client.post("/api/me/persona", json={"persona_id": "x", "persona_name": "X"}).status_code == 400
