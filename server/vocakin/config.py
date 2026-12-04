@@ -20,7 +20,13 @@ GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
 # 走代理或本地联调时可改，默认是 OpenAI 官方地址（pipecat 默认值）
 OPENAI_REALTIME_URL = os.environ.get("VOCAKIN_OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
 
-# 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位；具体数值待 S1 实测后调整。
+# 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位。
+# OpenAI 2026-12-04 用 server/tools/voice_probe.py 实测（gpt-realtime-2.1，孩子半句后停 2.5 秒再续句，每组 2 次）：
+#   semantic_vad low：0 次抢话，停顿中服务端未判定说完，说完到伙伴出声 1.9 到 2.3 秒
+#   semantic_vad medium：同样 0 次抢话，1.9 到 2.3 秒
+#   server_vad 1800ms：没出声，但 2 次都在停顿里开始生成回复，靠续句才取消，2.9 到 3.0 秒
+#   server_vad 1200ms：2 次都抢话
+# 所以保留 low。代价是孩子只说 "Wait, wait!" 这类话时，伙伴要等 4.9 到 9.6 秒才接话。
 OPENAI_SEMANTIC_VAD_EAGERNESS = "low"
 GEMINI_END_SENSITIVITY = "END_SENSITIVITY_LOW"
 GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"

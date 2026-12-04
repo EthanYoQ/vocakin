@@ -75,6 +75,26 @@ cd server && uv run pytest
 cd web && npm test && npm run build
 ```
 
+### 语音探针
+
+`server/tools/voice_probe.py` 不开浏览器，用 aiortc 模拟孩子和伙伴实时对话，测抢话、回复延迟、打断和转写落库。它会读仓库根 `.env` 的 `OPENAI_API_KEY`，用这个 key 调 OpenAI TTS 生成孩子说的话，再经家长接口写给测试孩子。然后在 `--work-dir` 下用测试主密钥和测试账号起一个本地服务端，跑完自动关闭。每次会话都会真实调用 OpenAI，会产生费用。
+
+```bash
+cd server
+uv run python tools/voice_probe.py --work-dir <仓库外的临时目录> \
+  --scenario pause --scenario plain --scenario barge --runs 2
+uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --turn-mode push_to_talk
+uv run python tools/voice_probe.py --work-dir <同上> --scenario greet --persona luna
+```
+
+场景有四个：
+- `pause`：孩子说半句，停 2.5 秒，再说后半句。
+- `plain`：孩子说一句完整的话。
+- `barge`：伙伴开场白开口 0.5 秒后，孩子说 "Wait, wait!"。
+- `greet`：只收开场白，用来检查角色音色能否建会话。
+
+每次会话在 `<work-dir>/runs/` 下写 `metrics.json`、RTVI 事件时间线和伙伴录音，汇总追加到 `<work-dir>/results.jsonl`，终端打印一行中文摘要。服务端日志在 `<work-dir>/server.log`。
+
 ## 基座与致谢
 
 - [pipecat](https://github.com/pipecat-ai/pipecat)（BSD 2-Clause License，Copyright (c) 2024–2026, Daily）：语音管线、SmallWebRTC 传输、OpenAI Realtime 与 Gemini Live 服务。以依赖方式使用 `pipecat-ai==1.17.0`。
