@@ -327,8 +327,15 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
     ops: list[MemoryOp] = [DeleteMemory(i) for i in deletes]
     ops += [UpdateMemory(memories[u.ref].id, u.text.strip()) for u in wire.memory.update
             if u.ref in memories and memories[u.ref].id not in deletes and u.text.strip()]
-    adds = [a for a in wire.memory.add if a.text.strip()][:MAX_MEMORY_ADDS]
-    ops += [AddMemory(a.text.strip()[:300], a.kind) for a in adds]
+    # 实测模型会把已有的记忆原样再加一遍；mem0 用 infer=False 不会合并，这里按文字去重
+    known = {_norm(m.text) for m in memories.values() if m.id not in deletes}
+    adds: list[AddMemory] = []
+    for a in wire.memory.add:
+        text = a.text.strip()[:300]
+        if text and _norm(text) not in known and len(adds) < MAX_MEMORY_ADDS:
+            known.add(_norm(text))
+            adds.append(AddMemory(text, a.kind))
+    ops += adds
     dropped_count += sum(1 for d in wire.memory.delete if d.ref not in memories)
     dropped_count += sum(1 for u in wire.memory.update if u.ref not in memories)
     dropped_count += sum(1 for c in wire.review_checks if c.ref not in reviews)

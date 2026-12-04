@@ -159,3 +159,17 @@ def test_render_prompt_numbers_lines_and_refs():
 def test_worth_analyzing_needs_two_child_lines():
     assert worth_analyzing(LINES)
     assert not worth_analyzing(LINES[:2])
+
+
+def test_adding_a_memory_that_already_exists_is_skipped():
+    r = parse(wire(memory={"add": [{"text": "has a school show on Friday", "kind": "upcoming"},
+                                   {"text": "Likes cats.", "kind": "interest"},
+                                   {"text": "likes cats", "kind": "interest"}],
+                           "update": [], "delete": []}))
+    assert r.memory_ops == (AddMemory("Likes cats.", "interest"),)
+
+
+def test_a_memory_deleted_in_the_same_reply_can_still_be_added():
+    r = parse(wire(memory={"add": [{"text": "Has a school show on Friday.", "kind": "upcoming"}],
+                           "update": [], "delete": [{"ref": "m1"}]}))
+    assert r.memory_ops == (DeleteMemory("mem-a"), AddMemory("Has a school show on Friday.", "upcoming"))
