@@ -26,6 +26,8 @@ def test_child_cannot_use_parent_endpoints(child_client, child_id):
     assert child_client.get("/api/children").status_code == 403
     assert child_client.post("/api/children", json={**CHILD, "username": "other"}).status_code == 403
     assert child_client.patch(f"/api/children/{child_id}", json={"daily_minutes_limit": 999}).status_code == 403
+    assert child_client.put(f"/api/children/{child_id}/key",
+                            json={"provider": "openai", "api_key": "sk-xxxxxxxx"}).status_code == 403
 
 
 def test_parent_cannot_use_child_endpoints(parent_client):

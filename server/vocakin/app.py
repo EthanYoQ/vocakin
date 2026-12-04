@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .db import Database
+from .keycheck import check_key
 from .models import Child, Level, Parent, Persona, Provider, Role, TurnMode
 from .personas import personas
 from .security import (
@@ -45,6 +46,11 @@ class ChildUpdate(BaseModel):
     level: Level | None = None
     daily_minutes_limit: int | None = Field(default=None, ge=1, le=240)
     turn_mode: TurnMode | None = None
+
+
+class KeyBody(BaseModel):
+    provider: Provider
+    api_key: str = Field(min_length=8, max_length=512)
 
 
 class PersonaChoice(BaseModel):
@@ -197,6 +203,18 @@ def create_app(settings: config.Settings) -> FastAPI:
             return child_view(db.update_child(child.id, **changes))
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
+
+    @app.put("/api/children/{child_id}/key")
+    def save_key(body: KeyBody, child: Annotated[Child, Depends(owned_child)]) -> ChildView:
+        encrypted = cipher.encrypt(body.api_key.strip())
+        return child_view(db.update_child(child.id, provider=body.provider, api_key_encrypted=encrypted))
+
+    @app.post("/api/children/{child_id}/key/test")
+    async def test_key(child: Annotated[Child, Depends(owned_child)]) -> dict:
+        if not child.api_key_encrypted:
+            raise HTTPException(400, "还没有保存 API key")
+        result = await check_key(child.provider, cipher.decrypt(child.api_key_encrypted))
+        return {"ok": result.ok, "message": result.message}
 
     # 孩子
 
