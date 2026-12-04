@@ -1,0 +1,75 @@
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from vocakin.instructions import NO_MEMORIES, build_instructions
+from vocakin.models import Child, Session
+from vocakin.personas import personas
+from vocakin.usage import remaining_seconds_today
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def make_child(**overrides) -> Child:
+    base = dict(id=1, nickname="Kiki", grade="4", username="kiki", password_hash="x", level="L2",
+                persona_id="bolt", persona_name="Beep", provider="openai", api_key_encrypted=None,
+                daily_minutes_limit=30, turn_mode="natural")
+    return Child(**{**base, **overrides})
+
+
+def test_build_instructions_fills_every_placeholder():
+    text = build_instructions(make_child(), personas()["bolt"], [], "Tell one story about school.")
+    assert "{{" not in text
+    assert "Your name is Beep." in text
+    assert "little robot" in text
+    assert "Kiki" in text and "grade 4" in text and "level is L2" in text
+    assert NO_MEMORIES in text
+    assert "Today's small goal: Tell one story about school." in text
+
+
+def test_build_instructions_lists_memories_and_falls_back_to_default_name():
+    child = make_child(persona_name=None)
+    text = build_instructions(child, personas()["pip"], ["Has a show on Friday"], "g")
+    assert "Your name is Pip." in text
+    assert "- Has a show on Friday" in text
+
+
+def test_build_instructions_rejects_unknown_placeholder():
+    with pytest.raises(KeyError):
+        build_instructions(make_child(), personas()["pip"], [], "g", template="{{nope}}")
+
+
+def at(hour: int, minute: int = 0, day: int = 4) -> datetime:
+    return datetime(2026, 12, day, hour, minute, tzinfo=SHANGHAI)
+
+
+def session(start: datetime, end: datetime | None) -> Session:
+    return Session(id=1, child_id=1, started_at=start.astimezone(UTC),
+                   ended_at=end.astimezone(UTC) if end else None, child_speaking_ms=0)
+
+
+def test_remaining_time_counts_finished_and_open_sessions():
+    sessions = [session(at(9), at(9, 10)), session(at(20), None)]
+    assert remaining_seconds_today(sessions, 30, now=at(20, 5), tz=SHANGHAI) == 15 * 60
+
+
+def test_remaining_time_counts_only_the_part_after_local_midnight():
+    sessions = [session(at(23, 50, day=3), at(0, 10, day=4))]
+    assert remaining_seconds_today(sessions, 30, now=at(8), tz=SHANGHAI) == 20 * 60
+
+
+def test_remaining_time_uses_child_timezone_not_utc():
+    # 上海 12-04 07:00 = UTC 12-03 23:00，前一晚 22:00（上海）用掉的时间不算今天
+    sessions = [session(at(22, day=3), at(22, 30, day=3))]
+    assert remaining_seconds_today(sessions, 30, now=at(7), tz=SHANGHAI) == 30 * 60
+
+
+def test_remaining_time_never_negative():
+    sessions = [session(at(9), at(10))]
+    assert remaining_seconds_today(sessions, 30, now=at(11), tz=SHANGHAI) == 0
+
+
+def test_remaining_time_ignores_future_portion_of_bad_rows():
+    sessions = [session(at(9), at(9) + timedelta(hours=5))]
+    assert remaining_seconds_today(sessions, 30, now=at(9, 10), tz=SHANGHAI) == 20 * 60

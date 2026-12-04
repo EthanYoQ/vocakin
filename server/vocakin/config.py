@@ -1,0 +1,65 @@
+"""配置常量与环境变量。模型名、断句参数都在这里改，业务代码不写死。"""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+SERVER_DIR = PACKAGE_DIR.parent
+REPO_DIR = SERVER_DIR.parent
+WEB_DIST_DIR = REPO_DIR / "web" / "dist"
+PERSONAS_PATH = PACKAGE_DIR / "data" / "personas.json"
+COMPANION_PROMPT_PATH = PACKAGE_DIR / "prompts" / "companion.md"
+
+# 实时模型，默认值取自 pipecat 1.17.0 各服务的构造默认值。
+OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
+GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
+
+# 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位；具体数值待 S1 实测后调整。
+OPENAI_SEMANTIC_VAD_EAGERNESS = "low"
+GEMINI_END_SENSITIVITY = "END_SENSITIVITY_LOW"
+GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"
+GEMINI_SILENCE_DURATION_MS = 1500  # 待实测：太短会抢话，太长孩子会以为伙伴掉线
+GEMINI_PREFIX_PADDING_MS = 300
+
+# "今日"按孩子所在时区计算，服务器在韩国但孩子在大陆。
+CHILD_TIMEZONE = ZoneInfo("Asia/Shanghai")
+DEFAULT_DAILY_MINUTES = 30
+WRAP_UP_GRACE_SECONDS = 30
+
+SESSION_COOKIE = "vocakin_session"
+SESSION_TTL_DAYS = 30
+
+KEY_TEST_TIMEOUT_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class Settings:
+    secret_key: str
+    admin_username: str | None
+    admin_password: str | None
+    data_dir: Path
+    cookie_secure: bool
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "vocakin.db"
+
+
+def load_settings() -> Settings:
+    load_dotenv(REPO_DIR / ".env")
+    secret = os.environ.get("VOCAKIN_SECRET_KEY", "")
+    if len(secret) < 16:
+        raise RuntimeError("VOCAKIN_SECRET_KEY 未设置或太短（至少 16 个字符），请参考 .env.example")
+    data_dir = Path(os.environ.get("VOCAKIN_DATA_DIR") or REPO_DIR / "data")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return Settings(
+        secret_key=secret,
+        admin_username=os.environ.get("VOCAKIN_ADMIN_USERNAME") or None,
+        admin_password=os.environ.get("VOCAKIN_ADMIN_PASSWORD") or None,
+        data_dir=data_dir,
+        cookie_secure=os.environ.get("VOCAKIN_COOKIE_SECURE", "") == "1",
+    )
