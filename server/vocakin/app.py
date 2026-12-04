@@ -22,6 +22,7 @@ from .db import Database, now_utc
 from .instructions import build_instructions
 from .keycheck import check_key
 from .usage import remaining_seconds_today, start_of_day
+from .voice.rtc_network import announce_public_ip, limit_ice_ports
 from .voice.session import (
     OneSessionPerChild,
     SessionHandle,
@@ -117,6 +118,7 @@ def create_app(settings: config.Settings) -> FastAPI:
         if not db.get_parent_by_username(settings.admin_username):
             db.ensure_parent(settings.admin_username, hash_password(settings.admin_password))
 
+    limit_ice_ports(settings.rtc_port_min, settings.rtc_port_max)
     webrtc = SmallWebRTCRequestHandler()
     pc_owners: dict[str, int] = {}
     live_sessions = OneSessionPerChild()
@@ -329,6 +331,8 @@ def create_app(settings: config.Settings) -> FastAPI:
         answer = await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
         if answer is None:
             raise HTTPException(500, "语音连接建立失败")
+        if settings.public_ip:
+            answer = {**answer, "sdp": announce_public_ip(answer["sdp"], settings.public_ip)}
         return answer
 
     async def supervise(child_id: int, handle: SessionHandle, plan: SessionPlan, transport) -> None:
