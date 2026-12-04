@@ -15,6 +15,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequestHandler,
 )
 from pydantic import BaseModel, Field
+from starlette.websockets import WebSocketDisconnect
 from starlette.requests import HTTPConnection
 
 from . import config
@@ -378,7 +379,8 @@ def create_app(settings: config.Settings) -> FastAPI:
         先接受连接再检查，这样拒绝原因能随关闭帧送到浏览器（关闭码 4000 + HTTP 状态码）。
         """
         async def close_socket() -> None:
-            with suppress(RuntimeError):  # 传输收尾时可能已经关过
+            # 传输收尾时可能已经关过（RuntimeError），或浏览器已经断开（WebSocketDisconnect）
+            with suppress(RuntimeError, WebSocketDisconnect):
                 await websocket.close()
 
         await websocket.accept()

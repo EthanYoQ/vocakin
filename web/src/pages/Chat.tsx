@@ -151,6 +151,8 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
     } catch (e) {
       setError(await startFailureText(e));
       setPhase("ready");
+      // 连接中的断开事件被忽略了，这里补上收尾，免得形象停在"在说"
+      dispatch({ type: "sessionEnded" });
     }
   };
 
