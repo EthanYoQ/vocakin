@@ -1,0 +1,156 @@
+[
+  {
+    "id": "L1-01",
+    "level": "L1",
+    "name_zh": "Yes/No 后多说一个词",
+    "example": "Yes, pizza!",
+    "opportunity_en": "Ask either-or questions (\"Pizza or noodles?\") so the child can answer with one more word than yes or no."
+  },
+  {
+    "id": "L1-02",
+    "level": "L1",
+    "name_zh": "说出身边的人和物",
+    "example": "My teacher. A dog.",
+    "opportunity_en": "Ask Who or What questions about people and things around the child."
+  },
+  {
+    "id": "L1-03",
+    "level": "L1",
+    "name_zh": "说出常见动作",
+    "example": "Run! Sing. Draw.",
+    "opportunity_en": "Ask \"What did you do?\" about today or the weekend."
+  },
+  {
+    "id": "L1-04",
+    "level": "L1",
+    "name_zh": "表达喜欢和不喜欢",
+    "example": "I like cats. I don't like math.",
+    "opportunity_en": "Ask \"Do you like ...?\" about food, animals, games or school subjects."
+  },
+  {
+    "id": "L1-05",
+    "level": "L1",
+    "name_zh": "表达感受",
+    "example": "I'm happy. It was funny.",
+    "opportunity_en": "Ask \"How did you feel?\" after the child tells you something."
+  },
+  {
+    "id": "L1-06",
+    "level": "L1",
+    "name_zh": "用英语求助",
+    "example": "How do you say 排练? / Again, please.",
+    "opportunity_en": "When the child gets stuck, show once how to ask for help in English, like \"How do you say ...?\"."
+  },
+  {
+    "id": "L2-01",
+    "level": "L2",
+    "name_zh": "用简单句介绍自己和身边的人",
+    "example": "My best friend is Amy. She is funny.",
+    "opportunity_en": "Ask about the child's friends and family members."
+  },
+  {
+    "id": "L2-02",
+    "level": "L2",
+    "name_zh": "一般现在时讲习惯",
+    "example": "I play badminton on Fridays.",
+    "opportunity_en": "Ask what the child usually does on weekends or after school."
+  },
+  {
+    "id": "L2-03",
+    "level": "L2",
+    "name_zh": "一般过去时：规则动词",
+    "example": "We played a game.",
+    "opportunity_en": "Ask what happened today or yesterday."
+  },
+  {
+    "id": "L2-04",
+    "level": "L2",
+    "name_zh": "一般过去时：常用不规则动词",
+    "example": "We went to the park.",
+    "opportunity_en": "Ask about something fun or funny that happened today."
+  },
+  {
+    "id": "L2-05",
+    "level": "L2",
+    "name_zh": "用 and / but 连两个意思",
+    "example": "I was tired but happy.",
+    "opportunity_en": "After the child says one thing, ask \"And then?\" or \"How was it?\"."
+  },
+  {
+    "id": "L2-06",
+    "level": "L2",
+    "name_zh": "用 What / Where / Who 提问",
+    "example": "What did you eat today?",
+    "opportunity_en": "Swap roles: invite the child to be a little reporter and ask you questions."
+  },
+  {
+    "id": "L2-07",
+    "level": "L2",
+    "name_zh": "描述人和物的样子",
+    "example": "It was big and red.",
+    "opportunity_en": "Ask \"What did it look like?\" about something the child mentions."
+  },
+  {
+    "id": "L2-08",
+    "level": "L2",
+    "name_zh": "说打算",
+    "example": "I'm going to watch a movie.",
+    "opportunity_en": "Ask about the child's plans for the weekend or after school."
+  },
+  {
+    "id": "L3-01",
+    "level": "L3",
+    "name_zh": "用 first / then / after that 讲顺序",
+    "example": "First we..., then...",
+    "opportunity_en": "Ask the child to tell a story from the beginning, step by step."
+  },
+  {
+    "id": "L3-02",
+    "level": "L3",
+    "name_zh": "用 because 说原因",
+    "example": "I was late because the bus was slow.",
+    "opportunity_en": "Ask \"Why?\" about things the child did or felt."
+  },
+  {
+    "id": "L3-03",
+    "level": "L3",
+    "name_zh": "讲清结局",
+    "example": "In the end, we won!",
+    "opportunity_en": "Guess the ending of the child's story, and guess it wrong on purpose."
+  },
+  {
+    "id": "L3-04",
+    "level": "L3",
+    "name_zh": "比较两样东西",
+    "example": "Math is harder than English.",
+    "opportunity_en": "Ask \"Which is better?\" about two things the child knows."
+  },
+  {
+    "id": "L3-05",
+    "level": "L3",
+    "name_zh": "追问对方的细节",
+    "example": "Really? Why did you do that?",
+    "opportunity_en": "Tell a tiny story about your own day and leave out a detail so the child wants to ask."
+  },
+  {
+    "id": "L3-06",
+    "level": "L3",
+    "name_zh": "过去进行时",
+    "example": "We were eating lunch when...",
+    "opportunity_en": "Ask \"What were you doing when ...?\" about a moment in the child's story."
+  },
+  {
+    "id": "L3-07",
+    "level": "L3",
+    "name_zh": "表达简单观点",
+    "example": "I think it's unfair.",
+    "opportunity_en": "Ask \"What do you think?\" about something in the child's story."
+  },
+  {
+    "id": "L3-08",
+    "level": "L3",
+    "name_zh": "听不懂时用英语澄清",
+    "example": "Sorry, what do you mean?",
+    "opportunity_en": "Now and then use a slightly harder word so the child has a reason to ask what it means."
+  }
+]

@@ -1,7 +1,7 @@
 """业务数据类型。所有模块只认这里的类型，数据库行和接口请求在边界处转换成它们。"""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, get_args
 
 Provider = Literal["openai", "gemini"]
@@ -9,6 +9,8 @@ TurnMode = Literal["natural", "push_to_talk"]
 Level = Literal["L1", "L2", "L3", "L4", "L5", "L6"]
 Speaker = Literal["child", "companion"]
 Role = Literal["parent", "child"]
+# default：还没定级，下一次会话走定级闲聊；parent：家长设过；placement：定级闲聊给出的
+LevelSource = Literal["default", "parent", "placement"]
 
 PROVIDERS: tuple[Provider, ...] = get_args(Provider)
 TURN_MODES: tuple[TurnMode, ...] = get_args(TurnMode)
@@ -36,6 +38,7 @@ class Child:
     api_key_encrypted: bytes | None
     daily_minutes_limit: int
     turn_mode: TurnMode
+    level_source: LevelSource = "default"
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ class Session:
     started_at: datetime
     ended_at: datetime | None
     child_speaking_ms: int
+    child_turns: int = 0
+    goal: "Goal | None" = None
 
 
 @dataclass(frozen=True)
@@ -65,3 +70,262 @@ class Persona:
     voice_openai: str
     voice_gemini: str
     suitable_levels: tuple[Level, ...]
+
+
+# ---- 学习闭环 ----
+
+SkillId = str  # 形如 "L2-03"；只在边界解析时校验是否在目录里
+
+
+@dataclass(frozen=True)
+class MicroSkill:
+    id: SkillId
+    level: Level
+    name_zh: str
+    example: str
+    opportunity_en: str  # 伙伴怎么制造机会，英文，直接写进伙伴指令
+
+
+@dataclass(frozen=True)
+class SkillGoal:
+    skill_id: SkillId
+
+
+@dataclass(frozen=True)
+class ReviewGoal:
+    review_key: str  # 规范化后的表达，待复测项的身份
+    expression: str
+    skill_id: SkillId | None
+
+
+@dataclass(frozen=True)
+class PlacementGoal:
+    pass
+
+
+Goal = SkillGoal | ReviewGoal | PlacementGoal
+
+EvidenceState = Literal["independent", "prompted", "modelled"]  # 独立说出 / 提示后说出 / 示范后复述
+GoalOutcome = Literal["independent", "prompted", "modelled", "no_opportunity", "not_produced"]
+EVIDENCE_STATES: tuple[EvidenceState, ...] = get_args(EvidenceState)
+
+
+@dataclass(frozen=True)
+class SkillEvidence:
+    """同一会话里每个 skill_id 至多一条。不保存引文：边界校验通过后就丢掉。"""
+
+    skill_id: SkillId
+    state: EvidenceState
+
+
+@dataclass(frozen=True)
+class ReviewCheck:
+    review_key: str
+    state: EvidenceState
+
+
+@dataclass(frozen=True)
+class NewReview:
+    review_key: str
+    expression: str  # 可换话题复用的短语块，不带故事细节
+    skill_id: SkillId | None
+
+
+@dataclass(frozen=True)
+class FunCard:
+    title: str
+    summary: str
+
+
+@dataclass(frozen=True)
+class SessionMetrics:
+    """全部由代码算出，不让模型给数字。"""
+
+    speaking_ms: int
+    turns: int
+    en_words: int
+    zh_words: float
+    questions: int
+
+    @property
+    def english_ratio(self) -> float | None:
+        total = self.en_words + self.zh_words
+        return self.en_words / total if total else None
+
+
+# 分析不设失败终态：失败就退避重试，所以报告只有这两种状态
+ReportStatus = Literal["analyzed", "too_short"]
+
+
+@dataclass(frozen=True)
+class SessionReport:
+    """一次会话的全部学习结果。写入后不可变；所有进度从它推导。"""
+
+    session_id: int
+    child_id: int
+    day: date
+    status: ReportStatus
+    goal: Goal | None
+    goal_outcome: GoalOutcome | None
+    evidence: tuple[SkillEvidence, ...]
+    review_checks: tuple[ReviewCheck, ...]
+    new_reviews: tuple[NewReview, ...]
+    dropped_reviews: tuple[str, ...]
+    fun_card: FunCard | None
+    highlight: str | None  # 孩子自己的一句原话，只给孩子看
+    hook: str | None  # 明日悬念
+    placement: Level | None
+    metrics: SessionMetrics
+
+
+MemoryKind = Literal["interest", "upcoming", "unfinished_story", "person", "other"]
+MEMORY_KINDS: tuple[MemoryKind, ...] = get_args(MemoryKind)
+
+
+@dataclass(frozen=True)
+class MemoryRecord:
+    id: str
+    text: str
+    kind: MemoryKind
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class AddMemory:
+    text: str
+    kind: MemoryKind
+
+
+@dataclass(frozen=True)
+class UpdateMemory:
+    memory_id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class DeleteMemory:
+    memory_id: str
+
+
+MemoryOp = AddMemory | UpdateMemory | DeleteMemory
+
+
+@dataclass(frozen=True)
+class AnalysisResult:
+    report: SessionReport
+    memory_ops: tuple[MemoryOp, ...]
+
+
+@dataclass(frozen=True)
+class SkillStanding:
+    skill_id: SkillId
+    latest: EvidenceState | None
+    evidence_count: int
+    mastered: bool
+    last_day: date
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    review_key: str
+    expression: str
+    skill_id: SkillId | None
+    created_on: date
+    due_on: date
+    wins: int  # 复测时独立说出的次数
+    retired_on: date | None
+
+    @property
+    def retired(self) -> bool:
+        return self.retired_on is not None
+
+
+@dataclass(frozen=True)
+class DayPractice:
+    day: date
+    speaking_ms: int
+    turns: int
+
+
+CalendarKind = Literal["practiced", "made_up", "missed"]
+
+
+@dataclass(frozen=True)
+class CalendarDay:
+    day: date
+    kind: CalendarKind
+
+
+@dataclass(frozen=True)
+class CheckinStatus:
+    today: date
+    today_done: bool
+    today_speaking_ms: int
+    today_turns: int
+    streak: int
+    streak_at_risk: bool  # 昨天断了、补签卡还在：今天练完就自动补上
+    total_days: int
+    makeup_left_this_month: int
+    days: tuple[CalendarDay, ...]  # 最近 35 天
+
+
+@dataclass(frozen=True)
+class SessionBrief:
+    goal: Goal
+    memories: tuple[str, ...]
+    hook: str | None
+    resume: tuple[tuple[Speaker, str], ...]  # 接着聊：上次会话最后几句；空就是正常开场
+
+    @property
+    def placement(self) -> bool:
+        return isinstance(self.goal, PlacementGoal)
+
+
+AnalysisView = Literal["pending", "ready", "too_short"]
+
+
+@dataclass(frozen=True)
+class Settlement:
+    session_id: int
+    checkin: CheckinStatus
+    analysis: AnalysisView
+    fun_card: FunCard | None
+    fun_card_title: str | None  # 孩子改过的标题；没改是 None
+    fun_card_kept: bool
+    highlight: str | None
+    hook: str | None
+
+
+@dataclass(frozen=True)
+class KeptCard:
+    session_id: int
+    day: date
+    title: str
+    summary: str
+
+
+@dataclass(frozen=True)
+class SkillChange:
+    skill_id: SkillId
+    name_zh: str
+    before: EvidenceState | None
+    after: EvidenceState | None
+    counts: tuple[tuple[EvidenceState, int], ...]
+
+
+@dataclass(frozen=True)
+class WeeklyReport:
+    """类型里没有任何来自转写的字符串：只有目录里的技能名和数字。"""
+
+    week_start: date
+    partial: bool
+    practice_days: int
+    total_minutes: int
+    speaking_minutes: int
+    english_ratio: float | None
+    questions: int
+    changes: tuple[SkillChange, ...]
+    watch: tuple[SkillId, ...]
+    next_focus: tuple[SkillId, ...]
+    reviews_retired: int
+    reviews_open: int
