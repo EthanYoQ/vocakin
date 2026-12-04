@@ -1,12 +1,43 @@
-"""SQLite 业务库。只用标准库 sqlite3，行在这里转换成 models 里的类型。"""
+"""SQLite 业务库。只用标准库 sqlite3，行在这里转换成 models 里的类型。
 
+每个线程用自己的连接，开 WAL：FastAPI 线程池里的同步接口、事件循环上的会话、学习模块的 worker
+各读各的已提交数据，写事务由 SQLite 串行，busy_timeout 兜住短暂的写锁等待。
+"""
+
+import json
 import sqlite3
-from dataclasses import fields
-from datetime import UTC, datetime, timedelta
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, fields
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .models import Child, Parent, Role, Session, Speaker, TranscriptLine
+from .models import (
+    AddMemory,
+    AnalysisView,
+    Child,
+    DeleteMemory,
+    FunCard,
+    Goal,
+    GoalOutcome,
+    MemoryOp,
+    NewReview,
+    Parent,
+    PlacementGoal,
+    ReviewCheck,
+    ReviewGoal,
+    Role,
+    Session,
+    SessionMetrics,
+    SessionReport,
+    SkillEvidence,
+    SkillGoal,
+    Speaker,
+    TranscriptLine,
+    UpdateMemory,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parents (
@@ -49,7 +80,46 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     user_id INTEGER NOT NULL,
     expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_analysis (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
+    child_id   INTEGER NOT NULL REFERENCES children(id),
+    status     TEXT NOT NULL CHECK (status IN ('retry', 'analyzed', 'too_short')),
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    retry_at   TEXT,
+    last_error TEXT,
+    report     TEXT,
+    day        TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_analysis_child_day ON session_analysis(child_id, day);
+CREATE TABLE IF NOT EXISTS pending_memory_ops (
+    session_id INTEGER NOT NULL REFERENCES sessions(id),
+    seq        INTEGER NOT NULL,
+    child_id   INTEGER NOT NULL,
+    op         TEXT NOT NULL CHECK (op IN ('add', 'update', 'delete')),
+    memory_id  TEXT,
+    text       TEXT,
+    kind       TEXT,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    retry_at   TEXT,
+    PRIMARY KEY (session_id, seq)
+);
+CREATE TABLE IF NOT EXISTS fun_card_keeps (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
+    child_id   INTEGER NOT NULL,
+    title      TEXT,
+    kept_at    TEXT NOT NULL
+);
 """
+
+# 旧库按需加列：(表, 列, 定义)
+MIGRATIONS = (
+    ("children", "level_source", "TEXT NOT NULL DEFAULT 'default'"),
+    ("sessions", "goal", "TEXT"),
+    ("sessions", "child_turns", "INTEGER NOT NULL DEFAULT 0"),
+)
+REPORT_SCHEMA_VERSION = 1
+OP_ORDER = {"delete": 0, "update": 1, "add": 2}
 
 USERNAME_TAKEN = "用户名已被占用"
 
@@ -66,25 +136,86 @@ def _dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
+def _one(conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()) -> sqlite3.Row | None:
+    """取一行就关游标：WAL 下没走完的语句会让这个连接一直停在旧快照上，看不到别的线程新提交的数据。"""
+    cur = conn.execute(sql, params)
+    try:
+        return cur.fetchone()
+    finally:
+        cur.close()
+
+
 def _row_to(cls: type, row: sqlite3.Row) -> Any:
     return cls(**{f.name: row[f.name] for f in fields(cls)})
 
 
+@dataclass(frozen=True)
+class PendingOp:
+    session_id: int
+    seq: int
+    op: MemoryOp
+    attempts: int
+
+
+@dataclass(frozen=True)
+class UnsettledSession:
+    session: Session
+    attempts: int
+    retry_at: datetime | None
+
+
 class Database:
     def __init__(self, path: Path | str):
-        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._path = str(path)
+        self._local = threading.local()
+        self._all: list[sqlite3.Connection] = []
+        self._all_lock = threading.Lock()
+        self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.executescript(SCHEMA)
+        self._migrate()
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self._path, check_same_thread=False, isolation_level=None, timeout=10)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 10000")
+            self._local.conn = conn
+            with self._all_lock:
+                self._all.append(conn)
+        return conn
+
+    def _migrate(self) -> None:
+        for table, column, definition in MIGRATIONS:
+            existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
 
     def close(self) -> None:
-        self._conn.close()
+        with self._all_lock:
+            for conn in self._all:
+                conn.close()
+            self._all.clear()
+        self._local = threading.local()
 
     def _username_taken(self, username: str, *, except_child: int | None = None) -> bool:
-        parent = self._conn.execute("SELECT 1 FROM parents WHERE username = ?", (username,)).fetchone()
-        child = self._conn.execute(
+        parent = _one(self._conn, "SELECT 1 FROM parents WHERE username = ?", (username,))
+        child = _one(self._conn, 
             "SELECT 1 FROM children WHERE username = ? AND id IS NOT ?", (username, except_child)
-        ).fetchone()
+        )
         return bool(parent or child)
 
     # 家长
@@ -100,41 +231,43 @@ class Database:
         return Parent(id=cur.lastrowid, username=username, password_hash=password_hash)
 
     def get_parent(self, parent_id: int) -> Parent | None:
-        row = self._conn.execute("SELECT * FROM parents WHERE id = ?", (parent_id,)).fetchone()
+        row = _one(self._conn, "SELECT * FROM parents WHERE id = ?", (parent_id,))
         return _row_to(Parent, row) if row else None
 
     def get_parent_by_username(self, username: str) -> Parent | None:
-        row = self._conn.execute("SELECT * FROM parents WHERE username = ?", (username,)).fetchone()
+        row = _one(self._conn, "SELECT * FROM parents WHERE username = ?", (username,))
         return _row_to(Parent, row) if row else None
 
     # 孩子
 
     def create_child(self, parent_id: int, *, nickname: str, grade: str, username: str,
-                     password_hash: str, level: str, daily_minutes_limit: int, turn_mode: str) -> Child:
+                     password_hash: str, level: str, daily_minutes_limit: int, turn_mode: str,
+                     level_source: str = "default") -> Child:
         if self._username_taken(username):
             raise ValueError(USERNAME_TAKEN)
         cur = self._conn.execute(
             """INSERT INTO children (parent_id, nickname, grade, username, password_hash, level,
-                                     daily_minutes_limit, turn_mode)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (parent_id, nickname, grade, username, password_hash, level, daily_minutes_limit, turn_mode),
+                                     daily_minutes_limit, turn_mode, level_source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (parent_id, nickname, grade, username, password_hash, level, daily_minutes_limit, turn_mode,
+             level_source),
         )
         child = self.get_child(cur.lastrowid)
         assert child
         return child
 
     def get_child(self, child_id: int) -> Child | None:
-        row = self._conn.execute("SELECT * FROM children WHERE id = ?", (child_id,)).fetchone()
+        row = _one(self._conn, "SELECT * FROM children WHERE id = ?", (child_id,))
         return _row_to(Child, row) if row else None
 
     def get_child_by_username(self, username: str) -> Child | None:
-        row = self._conn.execute("SELECT * FROM children WHERE username = ?", (username,)).fetchone()
+        row = _one(self._conn, "SELECT * FROM children WHERE username = ?", (username,))
         return _row_to(Child, row) if row else None
 
     def get_child_of_parent(self, parent_id: int, child_id: int) -> Child | None:
-        row = self._conn.execute(
+        row = _one(self._conn, 
             "SELECT * FROM children WHERE id = ? AND parent_id = ?", (child_id, parent_id)
-        ).fetchone()
+        )
         return _row_to(Child, row) if row else None
 
     def list_children(self, parent_id: int) -> list[Child]:
@@ -168,17 +301,23 @@ class Database:
         return Session(id=cur.lastrowid, child_id=child_id, started_at=started_at.astimezone(UTC),
                        ended_at=None, child_speaking_ms=0)
 
+    def set_session_goal(self, session_id: int, goal: Goal | None) -> None:
+        """微目标写在会话行上，是分析和"连续 3 次没机会"规则的唯一来源。"""
+        self._conn.execute("UPDATE sessions SET goal = ? WHERE id = ?", (_goal_to_json(goal), session_id))
+
     def end_session(self, session_id: int, ended_at: datetime, child_speaking_ms: int) -> None:
         self._conn.execute(
-            "UPDATE sessions SET ended_at = ?, child_speaking_ms = ? WHERE id = ? AND ended_at IS NULL",
+            f"""UPDATE sessions SET ended_at = ?, child_speaking_ms = ?, child_turns = {_CHILD_TURNS}
+               WHERE id = ? AND ended_at IS NULL""",
             (_ts(ended_at), child_speaking_ms, session_id),
         )
 
     def close_dangling_sessions(self) -> None:
         """进程崩溃留下的未结束会话，按最后一句转写的时间收尾，没有转写就记为零时长。"""
         self._conn.execute(
-            """UPDATE sessions SET ended_at = COALESCE(
-                   (SELECT MAX(at) FROM transcript_lines WHERE session_id = sessions.id), started_at)
+            f"""UPDATE sessions SET ended_at = COALESCE(
+                   (SELECT MAX(at) FROM transcript_lines WHERE session_id = sessions.id), started_at),
+                   child_turns = {_CHILD_TURNS}
                WHERE ended_at IS NULL"""
         )
 
@@ -189,11 +328,18 @@ class Database:
                AND (started_at >= ? OR ended_at IS NULL OR ended_at >= ?) ORDER BY id""",
             (child_id, _ts(since), _ts(since)),
         ).fetchall()
-        return [
-            Session(id=r["id"], child_id=r["child_id"], started_at=_dt(r["started_at"]),
-                    ended_at=_dt(r["ended_at"]), child_speaking_ms=r["child_speaking_ms"])
-            for r in rows
-        ]
+        return [_session(r) for r in rows]
+
+    def sessions(self, child_id: int) -> list[Session]:
+        rows = self._conn.execute("SELECT * FROM sessions WHERE child_id = ? ORDER BY id", (child_id,)).fetchall()
+        return [_session(r) for r in rows]
+
+    def latest_ended_session(self, child_id: int) -> Session | None:
+        row = _one(self._conn, 
+            "SELECT * FROM sessions WHERE child_id = ? AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+            (child_id,),
+        )
+        return _session(row) if row else None
 
     def add_transcript_line(self, session_id: int, speaker: Speaker, text: str, at: datetime) -> None:
         self._conn.execute(
@@ -220,12 +366,228 @@ class Database:
         )
 
     def lookup_token(self, token_hash: str) -> tuple[Role, int] | None:
-        row = self._conn.execute(
+        row = _one(self._conn, 
             "SELECT role, user_id, expires_at FROM auth_tokens WHERE token_hash = ?", (token_hash,)
-        ).fetchone()
+        )
         if not row or _dt(row["expires_at"]) < now_utc():
             return None
         return row["role"], row["user_id"]
 
     def delete_token(self, token_hash: str) -> None:
         self._conn.execute("DELETE FROM auth_tokens WHERE token_hash = ?", (token_hash,))
+
+    # 学习闭环：分析状态、报告、记忆发件箱、趣事集
+
+    def children_needing_work(self) -> list[int]:
+        rows = self._conn.execute(
+            f"""SELECT s.child_id FROM sessions s LEFT JOIN session_analysis a ON a.session_id = s.id
+                WHERE {_UNSETTLED}
+                UNION SELECT child_id FROM pending_memory_ops ORDER BY 1"""
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def next_retry_at(self) -> datetime | None:
+        row = _one(self._conn, 
+            """SELECT MIN(t) FROM (SELECT retry_at AS t FROM session_analysis WHERE status = 'retry'
+                                   UNION ALL SELECT retry_at FROM pending_memory_ops)"""
+        )
+        return _dt(row[0])
+
+    def oldest_unsettled_session(self, child_id: int) -> UnsettledSession | None:
+        row = _one(self._conn, 
+            f"""SELECT s.*, a.attempts AS a_attempts, a.retry_at AS a_retry_at
+                FROM sessions s LEFT JOIN session_analysis a ON a.session_id = s.id
+                WHERE s.child_id = ? AND {_UNSETTLED} ORDER BY s.id LIMIT 1""",
+            (child_id,),
+        )
+        if not row:
+            return None
+        return UnsettledSession(_session(row), row["a_attempts"] or 0, _dt(row["a_retry_at"]))
+
+    def child_is_settled(self, child_id: int) -> bool:
+        return self.oldest_unsettled_session(child_id) is None and not _one(self._conn, 
+            "SELECT 1 FROM pending_memory_ops WHERE child_id = ? LIMIT 1", (child_id,)
+        )
+
+    def record_attempt(self, session_id: int, child_id: int, error: str, retry_at: datetime, now: datetime) -> None:
+        """记一次分析失败。只记错误类别，不记转写。终态行不会被改回 retry。"""
+        self._conn.execute(
+            """INSERT INTO session_analysis (session_id, child_id, status, attempts, retry_at, last_error, updated_at)
+               VALUES (?, ?, 'retry', 1, ?, ?, ?)
+               ON CONFLICT(session_id) DO UPDATE SET attempts = attempts + 1, retry_at = excluded.retry_at,
+                   last_error = excluded.last_error, updated_at = excluded.updated_at
+               WHERE status = 'retry'""",
+            (session_id, child_id, _ts(retry_at), error[:200], _ts(now)),
+        )
+
+    def commit_analysis(self, report: SessionReport, ops: Sequence[MemoryOp], now: datetime) -> bool:
+        """一个事务：终态 + 报告 + 发件箱 + 定级。已经是终态就什么都不做，返回 False。"""
+        with self._tx() as conn:
+            row = _one(conn, "SELECT status FROM session_analysis WHERE session_id = ?",
+                               (report.session_id,))
+            if row and row["status"] != "retry":
+                return False
+            conn.execute(
+                """INSERT INTO session_analysis (session_id, child_id, status, attempts, report, day, updated_at)
+                   VALUES (?, ?, ?, 0, ?, ?, ?)
+                   ON CONFLICT(session_id) DO UPDATE SET status = excluded.status, report = excluded.report,
+                       day = excluded.day, retry_at = NULL, updated_at = excluded.updated_at""",
+                (report.session_id, report.child_id, report.status, _report_to_json(report),
+                 report.day.isoformat(), _ts(now)),
+            )
+            ordered = sorted(ops, key=lambda op: OP_ORDER[_op_name(op)])
+            for seq, op in enumerate(ordered):
+                conn.execute(
+                    """INSERT INTO pending_memory_ops (session_id, seq, child_id, op, memory_id, text, kind)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (report.session_id, seq, report.child_id, _op_name(op), getattr(op, "memory_id", None),
+                     getattr(op, "text", None), getattr(op, "kind", None)),
+                )
+            if report.placement:
+                conn.execute(
+                    "UPDATE children SET level = ?, level_source = 'placement' WHERE id = ? AND level_source = 'default'",
+                    (report.placement, report.child_id),
+                )
+        return True
+
+    def reports(self, child_id: int) -> list[SessionReport]:
+        rows = self._conn.execute(
+            """SELECT report FROM session_analysis WHERE child_id = ? AND status != 'retry'
+               ORDER BY day, session_id""",
+            (child_id,),
+        ).fetchall()
+        return [_report_from_json(r["report"]) for r in rows]
+
+    def recent_goals(self, child_id: int, n: int) -> list[tuple[Goal, GoalOutcome | None]]:
+        """最近 n 个带目标的已结束会话，最近的在前；结果来自报告，没分析完就是 None。"""
+        rows = self._conn.execute(
+            """SELECT s.goal, a.report FROM sessions s LEFT JOIN session_analysis a
+                   ON a.session_id = s.id AND a.status != 'retry'
+               WHERE s.child_id = ? AND s.ended_at IS NOT NULL AND s.goal IS NOT NULL
+               ORDER BY s.id DESC LIMIT ?""",
+            (child_id, n),
+        ).fetchall()
+        return [(_goal_from_json(r["goal"]),
+                 _report_from_json(r["report"]).goal_outcome if r["report"] else None) for r in rows]
+
+    def analysis_state(self, session_id: int) -> tuple[AnalysisView, SessionReport | None]:
+        row = _one(self._conn, "SELECT status, report FROM session_analysis WHERE session_id = ?",
+                                 (session_id,))
+        if not row or row["status"] == "retry":
+            return "pending", None
+        report = _report_from_json(row["report"])
+        return ("ready" if report.status == "analyzed" else "too_short"), report
+
+    def pending_memory_ops(self, child_id: int, due_at: datetime) -> list[PendingOp]:
+        rows = self._conn.execute(
+            """SELECT * FROM pending_memory_ops WHERE child_id = ? AND (retry_at IS NULL OR retry_at <= ?)
+               ORDER BY session_id, seq""",
+            (child_id, _ts(due_at)),
+        ).fetchall()
+        return [PendingOp(r["session_id"], r["seq"], _op_from_row(r), r["attempts"]) for r in rows]
+
+    def record_op_failure(self, session_id: int, seq: int, retry_at: datetime) -> None:
+        self._conn.execute(
+            "UPDATE pending_memory_ops SET attempts = attempts + 1, retry_at = ? WHERE session_id = ? AND seq = ?",
+            (_ts(retry_at), session_id, seq),
+        )
+
+    def delete_memory_op(self, session_id: int, seq: int) -> None:
+        self._conn.execute("DELETE FROM pending_memory_ops WHERE session_id = ? AND seq = ?", (session_id, seq))
+
+    def keep_fun_card(self, child_id: int, session_id: int, title: str | None, at: datetime) -> None:
+        """收进趣事集，可带孩子改过的标题。重复调用只更新标题。"""
+        self._conn.execute(
+            """INSERT INTO fun_card_keeps (session_id, child_id, title, kept_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(session_id) DO UPDATE SET title = COALESCE(excluded.title, title)""",
+            (session_id, child_id, title, _ts(at)),
+        )
+
+    def fun_card_keeps(self, child_id: int) -> dict[int, str | None]:
+        """session_id → 孩子改过的标题（没改是 None）。"""
+        rows = self._conn.execute(
+            "SELECT session_id, title FROM fun_card_keeps WHERE child_id = ? ORDER BY session_id", (child_id,)
+        ).fetchall()
+        return {r["session_id"]: r["title"] for r in rows}
+
+
+_CHILD_TURNS = "(SELECT COUNT(*) FROM transcript_lines WHERE session_id = sessions.id AND speaker = 'child')"
+_UNSETTLED = "s.ended_at IS NOT NULL AND (a.session_id IS NULL OR a.status = 'retry')"
+
+
+def _session(r: sqlite3.Row) -> Session:
+    return Session(id=r["id"], child_id=r["child_id"], started_at=_dt(r["started_at"]),
+                   ended_at=_dt(r["ended_at"]), child_speaking_ms=r["child_speaking_ms"],
+                   child_turns=r["child_turns"], goal=_goal_from_json(r["goal"]))
+
+
+# 存储编码只在这里
+
+def _goal_to_json(goal: Goal | None) -> str | None:
+    match goal:
+        case None:
+            return None
+        case SkillGoal(skill_id):
+            return json.dumps({"kind": "skill", "skill_id": skill_id})
+        case ReviewGoal(key, expression, skill_id):
+            return json.dumps({"kind": "review", "review_key": key, "expression": expression, "skill_id": skill_id},
+                              ensure_ascii=False)
+        case PlacementGoal():
+            return json.dumps({"kind": "placement"})
+
+
+def _goal_from_json(raw: str | dict | None) -> Goal | None:
+    if raw is None:
+        return None
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    match data["kind"]:
+        case "skill":
+            return SkillGoal(data["skill_id"])
+        case "review":
+            return ReviewGoal(data["review_key"], data["expression"], data["skill_id"])
+        case "placement":
+            return PlacementGoal()
+    raise ValueError(f"未知的目标类型 {data['kind']}")
+
+
+def _report_to_json(report: SessionReport) -> str:
+    data = asdict(report)
+    data["day"] = report.day.isoformat()
+    data["goal"] = json.loads(_goal_to_json(report.goal)) if report.goal else None
+    data["schema_version"] = REPORT_SCHEMA_VERSION
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _report_from_json(raw: str) -> SessionReport:
+    d = json.loads(raw)
+    return SessionReport(
+        session_id=d["session_id"], child_id=d["child_id"], day=date.fromisoformat(d["day"]), status=d["status"],
+        goal=_goal_from_json(d["goal"]), goal_outcome=d["goal_outcome"],
+        evidence=tuple(SkillEvidence(**e) for e in d["evidence"]),
+        review_checks=tuple(ReviewCheck(**c) for c in d["review_checks"]),
+        new_reviews=tuple(NewReview(**n) for n in d["new_reviews"]),
+        dropped_reviews=tuple(d["dropped_reviews"]),
+        fun_card=FunCard(**d["fun_card"]) if d["fun_card"] else None,
+        highlight=d["highlight"], hook=d["hook"], placement=d["placement"],
+        metrics=SessionMetrics(**d["metrics"]),
+    )
+
+
+def _op_name(op: MemoryOp) -> str:
+    match op:
+        case AddMemory():
+            return "add"
+        case UpdateMemory():
+            return "update"
+        case DeleteMemory():
+            return "delete"
+
+
+def _op_from_row(r: sqlite3.Row) -> MemoryOp:
+    match r["op"]:
+        case "add":
+            return AddMemory(r["text"], r["kind"])
+        case "update":
+            return UpdateMemory(r["memory_id"], r["text"])
+        case _:
+            return DeleteMemory(r["memory_id"])

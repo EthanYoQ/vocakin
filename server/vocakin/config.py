@@ -50,6 +50,15 @@ SESSION_TTL_DAYS = 30
 
 KEY_TEST_TIMEOUT_SECONDS = 10
 
+# 学习闭环：会后分析与记忆
+ANALYSIS_MODEL_OPENAI = "gpt-5.4-mini"
+ANALYSIS_MODEL_GEMINI = "gemini-2.5-flash"  # 未实测：首版只上 OpenAI，Gemini 孩子标"实验中"
+ANALYSIS_TIMEOUT_SECONDS = 60
+MEMORY_EMBEDDING_MODEL = "text-embedding-3-small"
+MEMORY_DIMS = 512  # 建集合后固定，改维度要重建
+MEMORY_REQUEST_TIMEOUT_SECONDS = 15
+BRIEF_TIMEOUT_SECONDS = 2.5  # 会前读记忆的上限，超时就本次不带记忆
+
 
 @dataclass(frozen=True)
 class Settings:
