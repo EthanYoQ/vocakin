@@ -274,7 +274,9 @@ async def wait_ready(base: str, proc: subprocess.Popen | None) -> None:
 
 def ok(resp: httpx.Response) -> dict:
     if resp.status_code >= 400:
-        raise RuntimeError(f"{resp.request.method} {resp.request.url.path} 失败 {resp.status_code}: {resp.text}")
+        # 422 会回显提交的字段，写 key 那次失败时会把 key 打到终端，所以不带正文
+        detail = "" if resp.status_code == 422 else f": {resp.text}"
+        raise RuntimeError(f"{resp.request.method} {resp.request.url.path} 失败 {resp.status_code}{detail}")
     return resp.json()
 
 
@@ -542,13 +544,14 @@ def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
             stop = run.recv.quiet_after(w_start, 800)
             stopped_rtvi = run.rtvi_times("bot-stopped-speaking", w_start)
             interrupted = run.rtvi_times("user-started-speaking", w_start)
+            # 服务端还没听出孩子开口就已无声，说明伙伴恰好停在句间，量到的不是打断
+            stop_valid = bool(stop and interrupted and stop >= interrupted[0] - 100)
             m["interrupt"] = {
                 "bot_talking_when_child_spoke": talking_before,
-                "bot_audio_stop_from_child_start_ms": r(stop - w_start) if stop else None,
-                "bot_audio_stop_from_child_end_ms": r(stop - w_end) if stop else None,
-                "rtvi_bot_stopped_from_child_start_ms": r(stopped_rtvi[0] - w_start) if stopped_rtvi else None,
                 "rtvi_user_started_from_child_start_ms": r(interrupted[0] - w_start) if interrupted else None,
-                "greeting_spoken_ms": r(stop - run.marks["greeting_onset"]) if stop else None,
+                "rtvi_bot_stopped_from_child_start_ms": r(stopped_rtvi[0] - w_start) if stopped_rtvi else None,
+                "bot_audio_stop_valid": stop_valid,
+                "bot_audio_stop_from_child_start_ms": r(stop - w_start) if stop else None,
             }
     if "greeting_end" in run.marks:
         m["greeting_spoken_ms"] = r(run.marks["greeting_end"] - run.marks["greeting_onset"])
@@ -581,8 +584,13 @@ def summary_line(name: str, mode: str, m: dict) -> str:
         parts.append(f"延迟 {m['latency_ms']}ms（bot-started {m['latency_rtvi_ms']}ms）")
     if "interrupt" in m:
         it = m["interrupt"]
-        parts.append(f"打断后伙伴音频 {it['bot_audio_stop_from_child_start_ms']}ms 停"
-                     f"{'' if it['bot_talking_when_child_spoke'] else '（开口时伙伴并未在说话，无效）'}")
+        if not it["bot_talking_when_child_spoke"]:
+            parts.append("打断无效：孩子开口时伙伴并未在说话")
+        else:
+            audio = (f"{it['bot_audio_stop_from_child_start_ms']}ms" if it["bot_audio_stop_valid"]
+                     else "无效（停在句间）")
+            parts.append(f"打断：服务端 {it['rtvi_user_started_from_child_start_ms']}ms 听出孩子开口，"
+                         f"{it['rtvi_bot_stopped_from_child_start_ms']}ms 停止发声，客户端音频停止 {audio}")
     replies = m["companion_turns"][1:] if len(m["companion_turns"]) > 1 else []
     for t in replies:
         parts.append(f"回复 {t['sentences']} 句{'，问句收尾' if t['ends_with_question'] else '，非问句收尾'}")
