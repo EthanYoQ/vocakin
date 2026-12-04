@@ -119,11 +119,25 @@ ENV
   echo "    已生成 $REMOTE/.env"
 fi
 
-remote "构建镜像并启动容器，等 /api/health 返回 200" <<EOF
+step "本机构建镜像并上传（服务器可用内存约 460MB 且无 swap，在服务器上构建会挤占同机其他站点）"
+if ((DRY)); then
+  echo "    docker build -f deploy/Dockerfile -t vocakin:$SHA -t vocakin:latest $REPO"
+  echo "    docker save vocakin:latest | gzip | ssh $HOST 'gunzip | docker load'"
+else
+  docker build -f "$REPO/deploy/Dockerfile" -t "vocakin:$SHA" -t vocakin:latest "$REPO"
+  remote_id="$(ssh "$HOST" "docker image inspect --format '{{.Id}}' vocakin:latest 2>/dev/null || true")"
+  if [[ "$remote_id" == "$(docker image inspect --format '{{.Id}}' vocakin:latest)" ]]; then
+    echo "    服务器上已是同一镜像，跳过上传"
+  else
+    docker save vocakin:latest | gzip -1 | ssh "$HOST" 'gunzip | docker load'
+  fi
+fi
+
+remote "启动容器（不在服务器上构建），等 /api/health 返回 200" <<EOF
 mkdir -p "\$REMOTE/data"
 chown $APP_UID:$APP_UID "\$REMOTE/data"
 cd "\$REMOTE/app"
-VOCAKIN_HOME="\$REMOTE" docker compose -f deploy/docker-compose.yml up -d --build
+VOCAKIN_HOME="\$REMOTE" docker compose -f deploy/docker-compose.yml up -d --no-build
 for i in \$(seq 1 45); do
   if curl -fsS http://127.0.0.1:8770/api/health >/dev/null 2>&1; then echo "应用已就绪"; exit 0; fi
   sleep 2

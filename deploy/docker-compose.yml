@@ -1,4 +1,4 @@
-# 服务器上由 deploy/deploy.sh 调用：docker compose -f deploy/docker-compose.yml up -d --build
+# 服务器上由 deploy/deploy.sh 调用：镜像在本机构建后上传，服务器上 docker compose up -d --no-build
 #
 # 用 host 网络而不是端口映射：
 # - WebRTC 的 UDP 端口（VOCAKIN_RTC_PORT_MIN/MAX）直接绑在宿主机上，不用为 101 个端口各起一个 docker-proxy，
