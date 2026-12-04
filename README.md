@@ -23,8 +23,9 @@ server/                     Python 3.13 服务端，uv 管理，包名 vocakin
     voice/
       services.py           按厂商和对话模式构造实时语音服务
       push_to_talk.py       按住说话的用户轮次策略
-      transcript.py         转写旁路：落库与孩子开口时长
-      session.py            一次语音会话的管线、按钮消息、每日时长闸门
+      transcript.py         转写旁路：伙伴文字按播放进度放行，落库与孩子开口时长
+      think.py              "等我想想"：按住期间伙伴不开口
+      session.py            一次语音会话的管线、按钮消息、每日时长闸门、同一孩子只留一个会话
   tests/                    pytest，模型调用一律不联网
 web/                        Vite + React + TypeScript 单页应用
   src/
@@ -87,13 +88,22 @@ uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --turn-m
 uv run python tools/voice_probe.py --work-dir <同上> --scenario greet --persona luna
 ```
 
-场景有四个：
+场景有六个：
 - `pause`：孩子说半句，停 2.5 秒，再说后半句。
 - `plain`：孩子说一句完整的话。
 - `barge`：伙伴开场白开口 0.5 秒后，孩子说 "Wait, wait!"。
+- `barge_mid`：孩子问伙伴一个问题，伙伴回答到 1.5 秒时孩子说 "Wait, wait!"。
+- `hold`：按住"等我想想"，孩子说一句完整的话，停 5 秒再续一句，然后松开。
 - `greet`：只收开场白，用来检查角色音色能否建会话。
 
 每次会话在 `<work-dir>/runs/` 下写 `metrics.json`、RTVI 事件时间线和伙伴录音，汇总追加到 `<work-dir>/results.jsonl`，终端打印一行中文摘要。服务端日志在 `<work-dir>/server.log`。
+
+摘要里的质量指标：
+- 回复句数、打断后是否重说：按模型想说的全文（RTVI 的 bot-llm-text）统计，不受打断截短影响。
+- 多记：一行伙伴落库文字的字符数乘 40 毫秒，超过它之前客户端实际收到的有声时长，就算记下了没播出的话。
+- 按住期间伙伴是否出声：以客户端收到的音频音量为准，另报按住期间模型是否开始过生成。
+
+`--reanalyze <runs 目录>` 用已有的 `events.json` 和 `metrics.json` 离线重算这些指标，不联网。
 
 ## 基座与致谢
 
