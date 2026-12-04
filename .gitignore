@@ -1,0 +1,13 @@
+# 含孩子真实姓名与家庭细节的讨论原稿，不进公开仓库
+livy.md
+livy_v2.md
+英语口语教练_PRD_v1.0.md
+.env
+.env.*
+!.env.example
+data/
+__pycache__/
+.venv/
+node_modules/
+dist/
+*.pyc
