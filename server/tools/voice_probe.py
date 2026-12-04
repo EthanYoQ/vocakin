@@ -506,6 +506,15 @@ async def receive_ws(ws, run: Run) -> None:
                 run.events.append({"t": run.clock.ms(), "type": msg.get("type"), "data": msg.get("data")})
 
 
+async def tick_silence(run: Run) -> None:
+    """WebSocket 只在伙伴出声时推音频，浏览器那段时间播放的是静音。补上静音帧，停顿和打断的判定才与 WebRTC 一致。"""
+    while True:
+        await asyncio.sleep(FRAME / RATE)
+        now = run.clock.ms()
+        if not run.recv.t or now - run.recv.t[-1] >= 40:
+            run.recv.add(now, 0.0)
+
+
 async def one_session_ws(kid: httpx.AsyncClient, base: str, clips, steps, push_to_talk: bool, clock: Clock) -> Run:
     run = Run(clock=clock)
     ok(await kid.get("/api/session/preflight"))
@@ -519,7 +528,8 @@ async def one_session_ws(kid: httpx.AsyncClient, base: str, clips, steps, push_t
         run.marks["offer_answered"] = clock.ms()
         channel = WsChannel(ws)
         channel.send(rtvi("client-ready", {"version": "2.4.0", "about": {"library": "voice_probe"}}))
-        tasks = [asyncio.create_task(pump_mic(mic, ws)), asyncio.create_task(receive_ws(ws, run))]
+        tasks = [asyncio.create_task(pump_mic(mic, ws)), asyncio.create_task(receive_ws(ws, run)),
+                 asyncio.create_task(tick_silence(run))]
         try:
             budget = SESSION_CAP_S - clock.ms() / 1000 - 3
             await asyncio.wait_for(run_scenario(run, mic, channel, clips, steps, push_to_talk), budget)
@@ -537,7 +547,8 @@ async def one_session_ws(kid: httpx.AsyncClient, base: str, clips, steps, push_t
 
 
 class RssSampler:
-    """服务端进程常驻内存（Windows 上是工作集），会话期间每 0.25 秒采一次取峰值。"""
+    """服务端进程树常驻内存之和（Windows 上是工作集；venv 的 python.exe 只是启动器，真正的解释器是它的子进程），
+    会话期间每 0.25 秒采一次取峰值。"""
 
     def __init__(self, pid: int):
         self._proc = psutil.Process(pid)
@@ -545,7 +556,8 @@ class RssSampler:
         self._task: asyncio.Task | None = None
 
     def now_mb(self) -> float:
-        return round(self._proc.memory_info().rss / 2**20, 1)
+        procs = [self._proc, *self._proc.children(recursive=True)]
+        return round(sum(p.memory_info().rss for p in procs) / 2**20, 1)
 
     async def _loop(self) -> None:
         while True:
