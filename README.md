@@ -69,6 +69,60 @@ docs/                       设计文档
 
 麦克风需要安全上下文：本机用 `127.0.0.1` 或 `localhost` 访问即可，部署到服务器后必须走 HTTPS。
 
+## 语音线路
+
+浏览器先用 WebRTC（SmallWebRTC，`/api/offer`）直连服务器。从发出 offer 起 5 秒内没连上，就自动改走 WebSocket 备用线路（`/api/ws`，音频和 RTVI 消息都走这条连接）。聊天时页面上会显示「语音线路：直连」或「语音线路：备用」。两条线路共用同一套会话逻辑：鉴权、预检、同一孩子只留一个会话、每日时长、转写、按钮。
+
+- WebRTC 只用 `VOCAKIN_RTC_PORT_MIN` 到 `VOCAKIN_RTC_PORT_MAX` 的 UDP 端口（默认 40000-40100），服务器防火墙要放行这段端口。
+- 服务器网卡只有内网地址时，设置 `VOCAKIN_PUBLIC_IP`，应答里的候选地址会改成公网 IP。
+- 备用线路在浏览器端用 `@pipecat-ai/websocket-transport`，只在直连失败时才加载。
+
+## 部署
+
+目标是阿里云韩国轻量服务器（43.108.20.246），域名 `vocakin.orz.md`（Cloudflare 灰云直连）。宿主机 nginx 已经承载其他站点，证书由宿主机 certbot 管理。应用跑在 Docker 容器里，部署文件都在 `deploy/`：
+
+```text
+deploy/
+  Dockerfile                        多阶段：Node 构建前端，Python 3.13 slim + uv 装依赖，非 root 运行
+  Dockerfile.dockerignore           构建上下文排除项（不带 .env、data、node_modules）
+  docker-compose.yml                host 网络，只监听 127.0.0.1:8770；内存上限 700m；健康检查 /api/health
+  nginx/vocakin.orz.md.bootstrap.conf  首次签证书用，只开 80
+  nginx/vocakin.orz.md.conf         正式配置：80 跳 443，反代 HTTP 和 WebSocket
+  deploy.sh                         在本机运行，经 ssh 部署
+```
+
+### 部署前需要做的事
+
+1. 本机能 `ssh root@43.108.20.246` 免密登录。
+2. 在阿里云轻量服务器控制台的防火墙放行 **UDP 40000-40100**（WebRTC 直连用）。不放行也能用，浏览器会自动改走备用线路，只是延迟和抗丢包不如直连。
+3. DNS：`vocakin.orz.md` 的 A 记录指向 43.108.20.246，Cloudflare 设为仅 DNS（灰云）。
+
+### 运行
+
+```bash
+deploy/deploy.sh --dry-run   # 只打印步骤和服务器上要跑的脚本，不连服务器
+deploy/deploy.sh             # 部署当前提交（HEAD）
+```
+
+脚本依次做这些事，任何一步失败立即停止：
+
+1. 检查服务器有 docker、docker compose、nginx、certbot、curl；现有 nginx 配置能通过 `nginx -t`；nginx 会加载 `/etc/nginx/conf.d/*.conf`；没有别的文件已经声明 `vocakin.orz.md`。
+2. 用 `git archive HEAD` 把代码同步到 `/opt/vocakin/app`，上一版留在 `app.prev`。
+3. 服务器上没有 `/opt/vocakin/.env` 时，本机生成随机主密钥，提示输入家长管理员用户名和密码，经 ssh 标准输入写进去（权限 600）。已存在就不动。OpenAI key 不从本机复制，由家长登录后在家长页填写。
+4. 在服务器上构建镜像，`docker compose up -d`，等 `/api/health` 返回 200。
+5. 没有证书时先放引导版 nginx 配置，用 `certbot certonly --webroot` 签发（不改 nginx 配置文件，续期后自动 reload nginx）。
+6. 放正式 nginx 配置。只写 `/etc/nginx/conf.d/vocakin.orz.md.conf` 这一个文件，`nginx -t` 不通过就恢复原样并停止，不碰其他站点的配置。
+7. 从本机请求 `https://vocakin.orz.md/api/health`。
+
+重复运行结果一致：代码和镜像更新为当前提交，`.env` 和证书保留，nginx 配置没变化时不 reload。
+
+### 注意
+
+- 服务器可用内存约 460MB。实测容器空闲时进程常驻约 166MB，一场会话峰值约 230MB，结束后稳定在约 200MB，第二场不再增长。
+- 在服务器上构建镜像时 `npm ci` 和前端构建会临时占用几百 MB 内存，可能挤到同机其他站点。如果构建被系统杀掉，可以在本机构建后传过去：`docker build -f deploy/Dockerfile -t vocakin:latest . && docker save vocakin:latest | gzip | ssh root@43.108.20.246 'gunzip | docker load'`，再在服务器上 `cd /opt/vocakin/app && VOCAKIN_HOME=/opt/vocakin docker compose -f deploy/docker-compose.yml up -d`（不加 `--build`）。镜像约 2GB。
+- 业务库在服务器的 `/opt/vocakin/data/vocakin.db`，备份复制这个文件即可。
+- 查看日志：`cd /opt/vocakin/app && VOCAKIN_HOME=/opt/vocakin docker compose -f deploy/docker-compose.yml logs -f`。
+
 ## 测试
 
 ```bash
@@ -86,7 +140,10 @@ uv run python tools/voice_probe.py --work-dir <仓库外的临时目录> \
   --scenario pause --scenario plain --scenario barge --runs 2
 uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --turn-mode push_to_talk
 uv run python tools/voice_probe.py --work-dir <同上> --scenario greet --persona luna
+uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --transport ws   # 走 WebSocket 备用线路
 ```
+
+`--transport ws` 时孩子音频按浏览器端的 16k protobuf 帧发给 `/api/ws`，伙伴音频以到达时刻计时（没有浏览器的播放缓冲）。在 worktree 里运行时用 `--env-file` 指向放 key 的 `.env`。探针自己起服务端时会打印服务端进程树的内存：会话前、会话中峰值、结束 3 秒后。
 
 场景有六个：
 - `pause`：孩子说半句，停 2.5 秒，再说后半句。
