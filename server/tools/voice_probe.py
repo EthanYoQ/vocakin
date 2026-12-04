@@ -594,8 +594,10 @@ def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
     if m["error"] is None and "greeting_onset" in run.marks:
         m["greeting_onset_ms"] = r(run.marks["greeting_onset"] - run.marks["offer_answered"])
 
-    # 抢话：相邻两句之间的停顿里伙伴是否开口
-    for a, b in zip(say_clips, say_clips[1:]):
+    # 抢话：隔着一段静音的两句之间，伙伴是否开口
+    pauses = [(x.clip, z.clip) for x, y, z in zip(steps, steps[1:], steps[2:])
+              if isinstance(x, Say) and isinstance(y, Silence) and isinstance(z, Say)]
+    for a, b in pauses:
         if not (spans[a] and spans[b]):
             continue
         a_end, (b_start, b_end) = spans[a][1], spans[b]
