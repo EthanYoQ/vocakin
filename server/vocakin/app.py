@@ -1,16 +1,26 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from cryptography.fernet import InvalidToken
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pipecat.transports.smallwebrtc.request_handler import (
+    SmallWebRTCPatchRequest,
+    SmallWebRTCRequest,
+    SmallWebRTCRequestHandler,
+)
 from pydantic import BaseModel, Field
 
 from . import config
-from .db import Database
+from .db import Database, now_utc
+from .instructions import build_instructions
 from .keycheck import check_key
+from .usage import remaining_seconds_today, start_of_day
+from .voice.session import SessionPlan, run_session
 from .models import Child, Level, Parent, Persona, Provider, Role, TurnMode
 from .personas import personas
 from .security import (
@@ -21,6 +31,10 @@ from .security import (
     new_session_token,
     verify_password,
 )
+
+
+# S4 接入练习后分析前，微目标先用固定值
+DEFAULT_GOAL = "Get the child to tell you one small thing that happened today, in their own words."
 
 
 class LoginBody(BaseModel):
@@ -95,7 +109,15 @@ def create_app(settings: config.Settings) -> FastAPI:
         if not db.get_parent_by_username(settings.admin_username):
             db.ensure_parent(settings.admin_username, hash_password(settings.admin_password))
 
-    app = FastAPI(title="VocaKin")
+    webrtc = SmallWebRTCRequestHandler()
+    pc_owners: dict[str, int] = {}
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        await webrtc.close()
+
+    app = FastAPI(title="VocaKin", lifespan=lifespan)
     app.state.db = db
     app.state.cipher = cipher
     app.state.settings = settings
@@ -228,6 +250,76 @@ def create_app(settings: config.Settings) -> FastAPI:
             raise HTTPException(400, "没有这个伙伴")
         updated = db.update_child(child.id, persona_id=body.persona_id, persona_name=body.persona_name.strip())
         return child_view(updated)
+
+    # 语音会话
+
+    def remaining_seconds(child: Child) -> int:
+        now = now_utc()
+        since = start_of_day(now, config.CHILD_TIMEZONE)
+        return remaining_seconds_today(db.sessions_since(child.id, since), child.daily_minutes_limit,
+                                       now, config.CHILD_TIMEZONE)
+
+    def plan_session(child: Child) -> SessionPlan:
+        """开会话前的全部检查，失败时给孩子看得懂的中文原因。"""
+        persona = personas().get(child.persona_id or "")
+        if not persona:
+            raise HTTPException(409, "还没有选伙伴，先去选一个吧")
+        if not child.api_key_encrypted:
+            raise HTTPException(409, "家长还没有给你配置 API key，请让家长在家长页填写后再来")
+        left = remaining_seconds(child)
+        if left <= 0:
+            raise HTTPException(429, "今天的练习时间已经用完啦，明天再来吧")
+        try:
+            api_key = cipher.decrypt(child.api_key_encrypted)
+        except InvalidToken as e:
+            raise HTTPException(409, "保存的 API key 无法解密，请让家长重新填写") from e
+        voice = persona.voice_openai if child.provider == "openai" else persona.voice_gemini
+        return SessionPlan(
+            child_id=child.id, provider=child.provider, api_key=api_key,
+            instructions=build_instructions(child, persona, memories=[], goal=DEFAULT_GOAL),
+            voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
+        )
+
+    @app.get("/api/session/preflight")
+    def preflight(child: Annotated[Child, Depends(require_child)]) -> dict:
+        plan_session(child)
+        return {"ok": True, "remaining_seconds": remaining_seconds(child)}
+
+    @app.get("/api/me/usage")
+    def usage(child: Annotated[Child, Depends(require_child)]) -> dict:
+        return {"remaining_seconds": remaining_seconds(child), "daily_minutes_limit": child.daily_minutes_limit}
+
+    def check_pc_owner(pc_id: str | None, child: Child) -> None:
+        if pc_id and pc_owners.get(pc_id, child.id) != child.id:
+            raise HTTPException(403, "这不是你的语音连接")
+
+    @app.post("/api/offer")
+    async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
+                    child: Annotated[Child, Depends(require_child)]) -> dict:
+        check_pc_owner(request.pc_id, child)
+        plan = None if request.pc_id in pc_owners else plan_session(child)
+
+        async def on_connection(connection) -> None:
+            pc_owners[connection.pc_id] = child.id
+
+            @connection.event_handler("closed")
+            async def forget(conn) -> None:
+                pc_owners.pop(conn.pc_id, None)
+
+            if plan:
+                background_tasks.add_task(run_session, connection, plan, db)
+
+        answer = await webrtc.handle_web_request(request=request, webrtc_connection_callback=on_connection)
+        if answer is None:
+            raise HTTPException(500, "语音连接建立失败")
+        return answer
+
+    @app.patch("/api/offer")
+    async def ice_candidate(request: SmallWebRTCPatchRequest,
+                            child: Annotated[Child, Depends(require_child)]) -> dict:
+        check_pc_owner(request.pc_id, child)
+        await webrtc.handle_patch_request(request)
+        return {"status": "success"}
 
     return app
 

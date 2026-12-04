@@ -1,0 +1,128 @@
+"""一次语音练习：SmallWebRTC 传输 → 用户聚合 → 实时模型 → 传输输出，外加转写旁路和时长闸门。"""
+
+import asyncio
+from dataclasses import dataclass
+
+from loguru import logger
+from pipecat.frames.frames import LLMMessagesAppendFrame, LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.processors.frameworks.rtvi import RTVIProcessor
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.workers.runner import WorkerRunner
+
+from .. import config
+from ..db import Database, now_utc
+from ..instructions import (
+    HELP_MESSAGES,
+    OPENING_MESSAGE,
+    THINK_START_MESSAGE,
+    THINK_STOP_MESSAGE,
+    WRAP_UP_MESSAGE,
+)
+from ..models import Provider, TurnMode
+from .transcript import TranscriptRecorder, TranscriptTap
+from .services import build_voice_setup
+
+HELP_MESSAGE_TYPE = "help"
+THINK_MESSAGE_TYPE = "think"
+
+
+@dataclass(frozen=True)
+class SessionPlan:
+    """开会话前在 HTTP 层准备好的一切，会话内不再读孩子档案。"""
+
+    child_id: int
+    provider: Provider
+    api_key: str
+    instructions: str
+    voice: str
+    turn_mode: TurnMode
+    remaining_seconds: int
+
+
+def button_message(msg_type: str, data: dict | None) -> str | None:
+    """前端按钮消息转成追加给模型的文本，不认识的返回 None。"""
+    data = data or {}
+    if msg_type == HELP_MESSAGE_TYPE:
+        return HELP_MESSAGES.get(data.get("kind"))
+    if msg_type == THINK_MESSAGE_TYPE:
+        return {"start": THINK_START_MESSAGE, "stop": THINK_STOP_MESSAGE}.get(data.get("state"))
+    return None
+
+
+def user_note(text: str) -> LLMMessagesAppendFrame:
+    return LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)
+
+
+async def run_session(connection: SmallWebRTCConnection, plan: SessionPlan, db: Database) -> None:
+    session = db.start_session(plan.child_id, now_utc())
+    recorder = TranscriptRecorder(
+        sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),
+        clock=now_utc,
+    )
+    transport = SmallWebRTCTransport(
+        webrtc_connection=connection,
+        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True, audio_out_10ms_chunks=2),
+    )
+    setup = build_voice_setup(plan.provider, plan.api_key, plan.instructions, plan.voice, plan.turn_mode)
+    context = LLMContext()
+    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+        context, realtime_service_mode=True, user_params=setup.user_params
+    )
+    pipeline = Pipeline([
+        transport.input(),
+        user_aggregator,
+        TranscriptTap(recorder, side="child"),
+        setup.llm,
+        transport.output(),
+        TranscriptTap(recorder, side="companion"),
+        assistant_aggregator,
+    ])
+    rtvi = RTVIProcessor()
+    worker = PipelineWorker(
+        pipeline,
+        params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        rtvi_processor=rtvi,
+    )
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+
+    async def daily_limit_guard() -> None:
+        await asyncio.sleep(max(0, plan.remaining_seconds - config.WRAP_UP_GRACE_SECONDS))
+        logger.info(f"孩子 {plan.child_id} 到达今日时长上限，开始收尾")
+        await worker.queue_frames([user_note(WRAP_UP_MESSAGE)])
+        await asyncio.sleep(config.WRAP_UP_GRACE_SECONDS)
+        await worker.end(reason="daily_limit")
+
+    guard: asyncio.Task | None = None
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(_transport, _client):
+        nonlocal guard
+        guard = asyncio.create_task(daily_limit_guard())
+        context.add_message({"role": "user", "content": OPENING_MESSAGE})
+        await worker.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(_transport, _client):
+        await runner.cancel()
+
+    @rtvi.event_handler("on_client_message")
+    async def on_client_message(_rtvi, message):
+        text = button_message(message.type, message.data)
+        if text:
+            await worker.queue_frames([user_note(text)])
+
+    try:
+        await runner.run()
+    finally:
+        if guard:
+            guard.cancel()
+        recorder.close()
+        db.end_session(session.id, now_utc(), recorder.child_speaking_ms)
+        logger.info(f"会话 {session.id} 结束，孩子开口 {recorder.child_speaking_ms} ms")
