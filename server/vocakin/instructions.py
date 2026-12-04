@@ -16,6 +16,7 @@ HELP_MESSAGES: dict[HelpKind, str] = {
 }
 THINK_START_MESSAGE = "[Let me think]"
 THINK_STOP_MESSAGE = "[The child is ready to talk again. Listen.]"
+THINK_REPLY_MESSAGE = "[The child finished thinking. Reply to what they just said.]"
 WRAP_UP_MESSAGE = (
     "[Time is almost up for today. In one or two sentences, warmly wrap up the chat, "
     "praise one thing the child said, and say goodbye until tomorrow.]"

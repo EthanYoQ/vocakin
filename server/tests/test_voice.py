@@ -4,7 +4,10 @@ from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
+    InputAudioRawFrame,
     InterruptionFrame,
+    LLMMessagesAppendFrame,
+    LLMUpdateSettingsFrame,
     LLMFullResponseEndFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
@@ -12,6 +15,8 @@ from pipecat.frames.frames import (
     TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -19,7 +24,7 @@ from pipecat.processors.aggregators.llm_response_universal import LLMContextAggr
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIClientMessageFrame
 from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
-from pipecat.services.openai.realtime.events import SemanticTurnDetection
+from pipecat.services.openai.realtime.events import SemanticTurnDetection, SessionUpdateEvent
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.tests.utils import run_test
 from pipecat.utils.text.base_text_aggregator import TextType
@@ -28,6 +33,7 @@ from vocakin import config
 from vocakin.voice.push_to_talk import PushToTalkUserTurnStrategies
 from vocakin.voice.services import build_voice_setup
 from vocakin.voice.session import button_message
+from vocakin.voice.think import HoldOutputGate, HoldSilenceGate, ThinkHold
 from vocakin.voice.transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 
 # 构造服务对象
@@ -207,8 +213,7 @@ def test_button_messages_map_to_model_notes():
 
     assert note("help", {"kind": "slower"}) == ("[Help button: slower]", True)
     assert note("help", {"kind": "start_for_me"}) == ("[Help button: start for me]", True)
-    assert note("think", {"state": "start"}) == ("[Let me think]", False)
-    assert note("think", {"state": "stop"})[1] is False
+    assert note("think", {"state": "start"}) is None
     assert note("help", {"kind": "rm -rf"}) is None
     assert note("push_to_talk", {"state": "start"}) is None
 
@@ -218,3 +223,107 @@ async def test_appended_note_passes_realtime_user_aggregator_unchanged():
     sent = button_message("help", {"kind": "simpler"})
     down, _ = await run_test(user_aggregator, frames_to_send=[sent])
     assert sent in down
+
+
+# 等我想想
+
+
+def held_think(provider: str, turn_mode: str = "natural") -> ThinkHold:
+    return ThinkHold(build_voice_setup(provider, "k", "INSTR", "coral", turn_mode).hold)
+
+
+def note_of(frames: list[Frame]) -> tuple[str, bool]:
+    note = next(f for f in frames if isinstance(f, LLMMessagesAppendFrame))
+    return note.messages[0]["content"], note.run_llm
+
+
+async def test_openai_hold_pauses_server_replies_and_release_restores_them():
+    setup = build_voice_setup("openai", "sk-1", "INSTR", "coral", "natural")
+    sent = []
+
+    async def capture(event):
+        sent.append(event)
+
+    setup.llm.send_client_event = capture
+    think = ThinkHold(setup.hold)
+    for frames in (think.press(), think.release()):
+        for f in frames:
+            if isinstance(f, LLMUpdateSettingsFrame):
+                await setup.llm._update_settings(f.delta)
+    updates = [e.session for e in sent if isinstance(e, SessionUpdateEvent)]
+    assert [u.audio.input.turn_detection.create_response for u in updates] == [False, True]
+    for u in updates:
+        assert u.audio.input.turn_detection.eagerness == "low"
+        assert u.audio.output.voice == "coral"
+        assert u.instructions == "INSTR"
+        assert u.model == config.OPENAI_REALTIME_MODEL
+
+
+async def test_openai_release_asks_for_a_reply_only_when_the_child_finished_while_holding():
+    think = held_think("openai")
+    gate = HoldOutputGate(think.state)
+    think.press()
+    await run_test(gate, frames_to_send=[UserStartedSpeakingFrame(), UserStoppedSpeakingFrame()])
+    assert note_of(think.release())[1] is True
+
+    think.press()
+    assert note_of(think.release())[1] is False, "按住期间没说话，松开后不催伙伴开口"
+
+    think.press()
+    await run_test(HoldOutputGate(think.state), frames_to_send=[UserStartedSpeakingFrame()])
+    assert note_of(think.release())[1] is False, "松开时还在说，等服务端断句后自然回复"
+
+
+def test_push_to_talk_hold_does_not_touch_server_turn_detection():
+    for provider in ("openai", "gemini"):
+        think = held_think(provider, "push_to_talk")
+        assert not any(isinstance(f, LLMUpdateSettingsFrame) for f in think.press() + think.release())
+
+
+def test_repeated_press_or_stray_release_changes_nothing():
+    think = held_think("openai")
+    assert think.release() == []
+    assert think.press()
+    assert think.press() == []
+
+
+async def test_companion_audio_and_text_are_dropped_while_holding():
+    think = held_think("openai")
+    think.press()
+    words, sound = tts("Lucky is a cute name."), audio(200)
+    down, _ = await run_test(HoldOutputGate(think.state), frames_to_send=[words, sound])
+    assert words not in down and sound not in down
+    think.release()
+    down, _ = await run_test(HoldOutputGate(think.state), frames_to_send=[words, sound])
+    assert words in down and sound in down
+
+
+def mic(n: int) -> InputAudioRawFrame:
+    return InputAudioRawFrame(audio=bytes([n]) * 640, sample_rate=16000, num_channels=1)
+
+
+async def test_gemini_hold_hides_silence_but_keeps_what_the_child_says():
+    think = held_think("gemini")
+    think.press()
+    quiet = [mic(i) for i in range(30)]
+    speech = mic(99)
+    down, _ = await run_test(HoldSilenceGate(think.state),
+                             frames_to_send=[*quiet, VADUserStartedSpeakingFrame(), speech,
+                                             VADUserStoppedSpeakingFrame(), mic(100)])
+    sent = [f for f in down if isinstance(f, InputAudioRawFrame)]
+    assert speech in sent
+    assert quiet[0] not in sent, "按住时的长静音不发给 Gemini，服务端断句看不到停顿"
+    assert quiet[-1] in sent, "开口前的一小段补发，免得吞掉第一个音"
+    assert sent[-1] is speech, "说完后的静音继续不发"
+    think.release()
+    after = mic(7)
+    down, _ = await run_test(HoldSilenceGate(think.state), frames_to_send=[after])
+    assert after in down
+
+
+async def test_openai_hold_does_not_gate_microphone():
+    think = held_think("openai")
+    think.press()
+    frame = mic(1)
+    down, _ = await run_test(HoldSilenceGate(think.state), frames_to_send=[frame])
+    assert frame in down

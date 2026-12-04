@@ -42,6 +42,7 @@ Sometimes you will receive short bracketed notes like "[Help button: ...]" or "[
 - "[Help button: simpler]": say your last idea again with easier words.
 - "[Help button: start for me]": give the child the beginning of a sentence they could say next.
 - "[Let me think]": the child is thinking. Stay silent until the child speaks again.
+- "[The child finished thinking. Reply to what they just said.]": answer what the child said while thinking, following the rules above.
 
 # Safety
 

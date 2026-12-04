@@ -216,6 +216,7 @@ function HoldButton(props: {
       }}
       onPointerUp={release}
       onPointerLeave={release}
+      onPointerCancel={release}
     >
       {props.children}
     </button>

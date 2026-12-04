@@ -37,6 +37,9 @@ GEMINI_PREFIX_PADDING_MS = 300
 # 2026-12-04 OpenAI 三次完整回复实测 64 到 83。取偏慢的一侧：估计偏慢时字幕略晚，偏快时会记下没播出的字。
 SPOKEN_MS_PER_CHAR = 75.0
 
+# "等我想想"按住超过这个时长就自动松开，免得按钮卡住（触屏丢了松手事件）让伙伴一直不说话
+THINK_HOLD_MAX_SECONDS = 60
+
 # "今日"按孩子所在时区计算，服务器在韩国但孩子在大陆。
 CHILD_TIMEZONE = ZoneInfo("Asia/Shanghai")
 DEFAULT_DAILY_MINUTES = 30
