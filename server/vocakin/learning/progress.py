@@ -1,4 +1,4 @@
-"""学习进度的全部规则：微目标、三态、待复测、打卡与补签、周报、英文计数。
+"""学习进度的全部规则：微目标、三态、待复测、本周来了几天、周报、英文计数。
 
 纯函数，不碰库、不碰时钟，"今天"由调用方传入。进度不落库，都从会话行和不可变的会话报告折叠出来。
 """
@@ -13,8 +13,6 @@ from pathlib import Path
 
 from ..config import PACKAGE_DIR
 from ..models import (
-    CalendarDay,
-    CheckinStatus,
     DayPractice,
     EvidenceState,
     Goal,
@@ -31,6 +29,7 @@ from ..models import (
     SkillGoal,
     SkillId,
     SkillStanding,
+    WeekStatus,
     WeeklyReport,
 )
 
@@ -41,7 +40,6 @@ REVIEW_WINS_TO_RETIRE = 2
 GOAL_NO_CHANCE_LIMIT = 3  # 同一个目标连续 3 次没机会用到就换一个
 CHECKIN_SPEAKING_MS = 180_000  # 达标：当天开口累计 3 分钟，或 5 轮
 CHECKIN_TURNS = 5
-CALENDAR_DAYS = 35
 HOOK_MAX_AGE_DAYS = 7
 ZH_CHARS_PER_WORD = 1.5
 WEEKLY_COMPLETE_AT = time(20, 0)  # 周日 20:00 之后这一周的报告算完整
@@ -204,44 +202,19 @@ def qualifies(p: DayPractice) -> bool:
     return p.speaking_ms >= CHECKIN_SPEAKING_MS or p.turns >= CHECKIN_TURNS
 
 
-def checkin_status(days: Sequence[DayPractice], today: date) -> CheckinStatus:
-    """补签：早于今天的未达标日 d，当 d−1 和 d+1 都达标、且 d 所在月的补签卡还没用时记为 made_up。
-    补签日不计入连续天数和累计天数，但不打断连续。今天还没达标不算断。"""
-    by_day = {p.day: p for p in days if p.day <= today}
-    done = {d for d, p in by_day.items() if qualifies(p)}
-    today_p = by_day.get(today, DayPractice(today, 0, 0))
-    kinds: dict[date, str] = {}
-    used_months: set[tuple[int, int]] = set()
-    if done:
-        d = min(done)
-        while d < today:
-            if d in done:
-                kinds[d] = "practiced"
-            elif (d - timedelta(days=1)) in done and (d + timedelta(days=1)) in done \
-                    and (d.year, d.month) not in used_months:
-                kinds[d] = "made_up"
-                used_months.add((d.year, d.month))
-            else:
-                kinds[d] = "missed"
-            d += timedelta(days=1)
-    if today in done:
-        kinds[today] = "practiced"
+def monday_of(day: date) -> date:
+    return day - timedelta(days=day.weekday())
 
-    yesterday, before = today - timedelta(days=1), today - timedelta(days=2)
-    at_risk = (today not in done and yesterday not in done and before in done
-               and (yesterday.year, yesterday.month) not in used_months)
-    streak = 0
-    d = today if today in done else (before if at_risk else yesterday)
-    while kinds.get(d) in ("practiced", "made_up"):
-        streak += kinds[d] == "practiced"
-        d -= timedelta(days=1)
-    window = [today - timedelta(days=i) for i in range(CALENDAR_DAYS - 1, -1, -1)]
-    return CheckinStatus(
-        today=today, today_done=today in done, today_speaking_ms=today_p.speaking_ms, today_turns=today_p.turns,
-        streak=streak, streak_at_risk=at_risk, total_days=len(done),
-        makeup_left_this_month=0 if (today.year, today.month) in used_months else 1,
-        days=tuple(CalendarDay(d, kinds[d]) for d in window if d in kinds),
-    )
+
+def week_status(days: Sequence[DayPractice], today: date, week_start: date | None = None) -> WeekStatus:
+    """week_start 不给就是 today 所在的周，未来的周按本周算。"""
+    start = min(monday_of(week_start or today), monday_of(today))
+    by_day = {p.day: p for p in days}
+    today_p = by_day.get(today, DayPractice(today, 0, 0))
+    week = [start + timedelta(days=i) for i in range(7)]
+    came = tuple(d <= today and d in by_day and qualifies(by_day[d]) for d in week)
+    return WeekStatus(week_start=start, today=today, came=came,
+                      today_speaking_ms=today_p.speaking_ms, today_turns=today_p.turns)
 
 
 def english_counts(child_lines: Sequence[str]) -> tuple[int, float]:

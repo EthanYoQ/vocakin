@@ -8,7 +8,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 
 from cryptography.fernet import InvalidToken
@@ -17,7 +17,7 @@ from loguru import logger
 from .. import config
 from ..db import Database, UnsettledSession, now_utc
 from ..models import (
-    CheckinStatus,
+    STAR_KINDS,
     Child,
     CompanionStory,
     DeleteMemory,
@@ -33,6 +33,7 @@ from ..models import (
     Settlement,
     SkillGoal,
     Star,
+    WeekStatus,
     WeeklyReport,
 )
 from ..personas import personas
@@ -41,7 +42,6 @@ from .analysis import AnalysisInput, call_model, number_refs, parse_analysis, re
 from .memory import MemoryBank
 from .progress import (
     catalog_level,
-    checkin_status,
     choose_goal,
     day_practices,
     latest_meaningful,
@@ -50,6 +50,7 @@ from .progress import (
     pick_memories,
     review_queue,
     skill_standings,
+    week_status,
     weekly_report,
 )
 from .stars import Earned, answers, english_turns, friendship, stars_for
@@ -259,7 +260,19 @@ class LearningLoop:
         # 还没问到称呼时开场要先问名字，小故事留到下一次
         story = self.pending_story(child) if not resume and child.call_name else None
         return SessionBrief(goal=goal, memories=(), hook=hooked.hook if hooked else None, resume=resume,
-                            first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None, story=story)
+                            first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None, story=story,
+                            stars_yesterday=not resume and self._stars_yesterday(child, now))
+
+    def _stars_yesterday(self, child: Child, now: datetime) -> bool:
+        """昨天三颗星拿满，并且今天还没有哪次聊天里伙伴开过口：只在今天的第一场夸一次。
+        昨天最后一场的分析还没结清时星星还没落库，这句就错过了。"""
+        today = now.astimezone(self._tz).date()
+        yesterday = today - timedelta(days=1)
+        kinds = {s.kind for s in self._db.stars(child.id, since=yesterday) if s.day == yesterday}
+        if len(kinds) < len(STAR_KINDS):
+            return False
+        midnight = datetime.combine(today, time.min, tzinfo=self._tz)
+        return not self._db.companion_spoke_since(child.id, midnight)
 
     def pending_story(self, child: Child) -> CompanionStory | None:
         """当前伙伴已解锁、还没讲过的小故事里等级最低的一个，一次只讲一个。"""
@@ -295,18 +308,19 @@ class LearningLoop:
                 return expression
         return "school friends hobbies weekend"
 
-    # 结算、打卡、周报、趣事集
+    # 结算、本周天数、周报、趣事集
 
-    def checkin(self, child: Child) -> CheckinStatus:
+    def week(self, child: Child, week_start: date | None = None) -> WeekStatus:
+        """不给 week_start 就是本周。"""
         days = day_practices(self._db.sessions(child.id), self._tz)
-        return checkin_status(days, self._clock().astimezone(self._tz).date())
+        return week_status(days, self.today(), week_start)
 
     def session_closing(self, child: Child) -> bool:
         """刚挂断时服务端还要一两秒才把会话记为结束，这段时间结算还拿不到这一次。"""
         return self._db.has_open_session(child.id)
 
     def settlement(self, child: Child) -> Settlement | None:
-        """孩子最近一次已结束的会话：打卡立即可用，分析部分可能还在 pending。"""
+        """孩子最近一次已结束的会话：本周天数立即可用，分析部分可能还在 pending。"""
         session = self._db.latest_ended_session(child.id)
         if not session:
             return None
@@ -320,7 +334,7 @@ class LearningLoop:
             gained = sum(1 for s in day_stars if s.session_id == session.id and s.persona_id == session.persona_id)
             before = friendship(session.persona_id, after.points - gained)
         return Settlement(
-            session_id=session.id, checkin=self.checkin(child), analysis=view,
+            session_id=session.id, week=self.week(child), analysis=view,
             fun_card=report.fun_card if report else None, fun_card_title=keeps.get(session.id),
             fun_card_kept=session.id in keeps, highlight=report.highlight if report else None,
             hook=report.hook if report else None, persona_id=session.persona_id,

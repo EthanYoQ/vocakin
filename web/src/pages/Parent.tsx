@@ -103,6 +103,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
   const [password, setPassword] = useState("");
   const [minutes, setMinutes] = useState(child.daily_minutes_limit);
   const [turnMode, setTurnMode] = useState<TurnMode>(child.turn_mode);
+  const [quiet, setQuiet] = useState({ on: child.quiet_on, start: child.quiet_start, end: child.quiet_end });
   const [level, setLevel] = useState<Level>(child.level);
   const [provider, setProvider] = useState<Provider>(child.provider);
   const [apiKey, setApiKey] = useState("");
@@ -122,6 +123,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
       // 等级没改就不提交，免得把"自动定级"变成"家长设定"
       const body = {
         ...profile, daily_minutes_limit: minutes, turn_mode: turnMode, password: password || undefined,
+        quiet_on: quiet.on, quiet_start: quiet.start, quiet_end: quiet.end,
         level: level === child.level ? undefined : level,
         call_name: callName.trim() === (child.call_name ?? "") ? undefined : callName.trim(),
       };
@@ -173,6 +175,35 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
           每日时长上限（分钟）
           <input type="number" min={1} max={240} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
         </label>
+        <fieldset className="quiet-hours">
+          <legend>深夜时段（北京时间）</legend>
+          <label className="check">
+            <input type="checkbox" checked={quiet.on} onChange={(e) => setQuiet({ ...quiet, on: e.target.checked })} />
+            这段时间不能开始聊天，聊到开始时间伙伴会自然收尾
+          </label>
+          <div className="row">
+            <label>
+              从
+              <input
+                type="time"
+                required
+                disabled={!quiet.on}
+                value={quiet.start}
+                onChange={(e) => setQuiet({ ...quiet, start: e.target.value })}
+              />
+            </label>
+            <label>
+              到
+              <input
+                type="time"
+                required
+                disabled={!quiet.on}
+                value={quiet.end}
+                onChange={(e) => setQuiet({ ...quiet, end: e.target.value })}
+              />
+            </label>
+          </div>
+        </fieldset>
         <label>
           对话模式
           <select value={turnMode} onChange={(e) => setTurnMode(e.target.value as TurnMode)}>

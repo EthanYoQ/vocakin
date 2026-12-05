@@ -22,6 +22,10 @@ export interface ChildView {
   turn_mode: TurnMode;
   /** 孩子想让伙伴怎么叫自己；还没说过就是 null，伙伴先用昵称并在开场问一句 */
   call_name: string | null;
+  /** 深夜时段（孩子时区，HH:MM）。关掉时时间还留着 */
+  quiet_on: boolean;
+  quiet_start: string;
+  quiet_end: string;
 }
 
 export interface PersonaView {
@@ -42,19 +46,22 @@ export interface TopicView {
   title_en: string;
 }
 
-export type CalendarKind = "practiced" | "made_up" | "missed";
 export type EvidenceState = "independent" | "prompted" | "modelled";
 
-export interface CheckinView {
+/** 一周（周一起）来了哪几天。来了一天 = 当天开口约 3 分钟或 5 轮 */
+export interface WeekView {
+  week_start: string;
   today: string;
+  /** 周一到周日 */
+  came: boolean[];
+  days: number;
   today_done: boolean;
   today_speaking_seconds: number;
   today_turns: number;
-  streak: number;
-  streak_at_risk: boolean;
-  total_days: number;
-  makeup_left_this_month: number;
-  days: { day: string; kind: CalendarKind }[];
+  /** 已拿到的周徽章：来满 3 天、5 天 */
+  badges: number[];
+  /** 下一枚徽章要来满几天，都拿到了是 null */
+  next_badge: number | null;
 }
 
 export type StarKind = "speak" | "long" | "curious";
@@ -95,7 +102,7 @@ export interface StarView {
 
 export interface SettlementView {
   session_id: number;
-  checkin: CheckinView;
+  week: WeekView;
   analysis: "pending" | "ready" | "too_short";
   fun_card: { title: string; summary: string; kept: boolean } | null;
   highlight: string | null;

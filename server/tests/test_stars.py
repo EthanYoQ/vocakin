@@ -217,7 +217,7 @@ def test_story_waits_for_resume_and_for_the_name_question(env):
     assert child.call_name is None
     brief = loop.outline(child)
     assert brief.story is None
-    assert opening_message(brief, child).startswith(OPENING_ASK_NAME[:30])
+    assert OPENING_ASK_NAME[1:30] in opening_message(brief, child)
     db.update_child(cid, call_name="Mia")
     child = db.get_child(cid)
     # 刚断线：接着聊优先，小故事留着

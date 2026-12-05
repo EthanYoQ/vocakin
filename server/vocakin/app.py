@@ -1,8 +1,9 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -26,7 +27,7 @@ from .keycheck import check_key
 from .learning import LearningLoop
 from .learning.progress import load_micro_skills
 from .learning_api import learning_router
-from .usage import remaining_seconds_today, start_of_day
+from .usage import in_quiet_hours, quiet_reason, remaining_seconds_today, seconds_until_quiet, start_of_day
 from .voice.rtc_network import announce_public_ip, limit_ice_ports
 from .voice.session import (
     OneSessionPerChild,
@@ -76,6 +77,10 @@ class ChildCreate(BaseModel):
     level: Level | None = None  # 不填就在第一次聊天时定级
     daily_minutes_limit: int = Field(default=config.DEFAULT_DAILY_MINUTES, ge=1, le=240)
     turn_mode: TurnMode = "natural"
+    quiet_on: bool = True
+
+
+HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class ChildUpdate(BaseModel):
@@ -87,6 +92,9 @@ class ChildUpdate(BaseModel):
     daily_minutes_limit: int | None = Field(default=None, ge=1, le=240)
     turn_mode: TurnMode | None = None
     call_name: str | None = Field(default=None, max_length=MAX_CALL_NAME)  # 空字符串：清掉，伙伴下次重新问
+    quiet_on: bool | None = None
+    quiet_start: str | None = Field(default=None, pattern=HHMM)
+    quiet_end: str | None = Field(default=None, pattern=HHMM)
 
 
 class KeyBody(BaseModel):
@@ -115,6 +123,9 @@ class ChildView(BaseModel):
     daily_minutes_limit: int
     turn_mode: TurnMode
     call_name: str | None
+    quiet_on: bool
+    quiet_start: str
+    quiet_end: str
 
 
 class PersonaView(BaseModel):
@@ -143,7 +154,9 @@ def persona_view(p: Persona) -> PersonaView:
                        suitable_levels=list(p.suitable_levels))
 
 
-def create_app(settings: config.Settings, *, learning: LearningLoop | None = None) -> FastAPI:
+def create_app(settings: config.Settings, *, learning: LearningLoop | None = None,
+               clock: Callable[[], datetime] = now_utc) -> FastAPI:
+    """clock 是深夜时段和每日时长判断用的时钟，测试替身的接缝。"""
     db = Database(settings.db_path)
     db.close_dangling_sessions()
     cipher = KeyCipher(settings.secret_key)
@@ -189,6 +202,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             persona_id=child.persona_id if chosen else None, persona_name=child.persona_name if chosen else None,
             provider=child.provider, api_key_last4=last4,
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode, call_name=child.call_name,
+            quiet_on=bool(child.quiet_on), quiet_start=child.quiet_start, quiet_end=child.quiet_end,
         )
 
     def current_identity(request: HTTPConnection) -> tuple[Role, int]:
@@ -275,7 +289,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
                 parent.id, nickname=body.nickname, grade=body.grade, username=body.username,
                 password_hash=hash_password(body.password), level=body.level or "L1",
                 daily_minutes_limit=body.daily_minutes_limit, turn_mode=body.turn_mode,
-                level_source="parent" if body.level else "default",
+                level_source="parent" if body.level else "default", quiet_on=body.quiet_on,
             )
         except ValueError as e:
             raise HTTPException(409, str(e)) from e
@@ -293,6 +307,8 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             changes["call_name"] = clean_call_name(raw)
             if raw.strip() and changes["call_name"] is None:
                 raise HTTPException(400, "称呼只能是名字（字母或汉字），不超过 32 个字")
+        if changes.get("quiet_start", child.quiet_start) == changes.get("quiet_end", child.quiet_end):
+            raise HTTPException(400, "深夜时段的开始和结束时间不能一样")
         try:
             return child_view(db.update_child(child.id, **changes))
         except ValueError as e:
@@ -336,8 +352,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     # 语音会话
 
-    def remaining_seconds(child: Child) -> int:
-        now = now_utc()
+    def remaining_seconds(child: Child, now: datetime) -> int:
         since = start_of_day(now, config.CHILD_TIMEZONE)
         return remaining_seconds_today(db.sessions_since(child.id, since), child.daily_minutes_limit,
                                        now, config.CHILD_TIMEZONE)
@@ -349,9 +364,15 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             raise HTTPException(409, "还没有选伙伴，先去选一个吧")
         if not child.api_key_encrypted:
             raise HTTPException(409, "家长还没有给你配置 API key，请让家长在家长页填写后再来")
-        left = remaining_seconds(child)
+        now, tz, quiet = clock(), config.CHILD_TIMEZONE, child.quiet_hours
+        if quiet and in_quiet_hours(quiet, now, tz):
+            raise HTTPException(403, quiet_reason(quiet, now, tz, child.persona_name or persona.default_name))
+        left = remaining_seconds(child, now)
         if left <= 0:
             raise HTTPException(429, "今天的练习时间已经用完啦，明天再来吧")
+        # 聊到深夜时段开始也按到点收尾
+        if quiet:
+            left = min(left, seconds_until_quiet(quiet, now, tz))
         try:
             api_key = cipher.decrypt(child.api_key_encrypted)
         except InvalidToken as e:
@@ -379,7 +400,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     @app.get("/api/me/usage")
     def usage(child: Annotated[Child, Depends(require_child)]) -> dict:
-        return {"remaining_seconds": remaining_seconds(child), "daily_minutes_limit": child.daily_minutes_limit}
+        return {"remaining_seconds": remaining_seconds(child, clock()), "daily_minutes_limit": child.daily_minutes_limit}
 
     def check_pc_owner(pc_id: str | None, child: Child) -> None:
         if pc_id and pc_owners.get(pc_id, child.id) != child.id:

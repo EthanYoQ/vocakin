@@ -1,6 +1,6 @@
-"""学习闭环的接口：孩子的结算页、打卡、趣事集、星星和好友等级，家长的周报、打卡日历和星星。
+"""学习闭环的接口：孩子的结算页、本周天数、趣事集、星星和好友等级，家长的周报、本周天数和星星。
 
-接口模型只在这里，域类型不直接出网。家长的周报和打卡（WeeklyView、CheckinView）里没有任何来自转写的字段。
+接口模型只在这里，域类型不直接出网。家长的周报和本周天数（WeeklyView、WeekView）里没有任何来自转写的字段。
 唯一的例外是家长端的星星（ParentStarsView）：设计稿第 10 节要求家长看到每颗星对应的那句话，
 所以长句星、好奇星带孩子的原句，其余转写仍然不出网。
 """
@@ -13,44 +13,38 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .learning import LearningLoop
-from .learning.progress import load_micro_skills
+from .learning.progress import load_micro_skills, monday_of
 from .models import (
     STAR_KINDS,
-    CalendarKind,
-    CheckinStatus,
+    WEEK_BADGES,
     Child,
     EvidenceState,
     Friendship,
     Settlement,
     Star,
     StarKind,
+    WeekStatus,
     WeeklyReport,
 )
 from .personas import personas
 
 
-class CalendarDayView(BaseModel):
-    day: date
-    kind: CalendarKind
-
-
-class CheckinView(BaseModel):
+class WeekView(BaseModel):
+    week_start: date  # 周一
     today: date
+    came: list[bool]  # 周一到周日
+    days: int
     today_done: bool
     today_speaking_seconds: int
     today_turns: int
-    streak: int
-    streak_at_risk: bool
-    total_days: int
-    makeup_left_this_month: int
-    days: list[CalendarDayView]
+    badges: list[int]  # 已拿到的周徽章（来满几天）
+    next_badge: int | None  # 下一枚徽章要来满几天，都拿到了是 null
 
     @classmethod
-    def of(cls, s: CheckinStatus) -> "CheckinView":
-        return cls(today=s.today, today_done=s.today_done, today_speaking_seconds=s.today_speaking_ms // 1000,
-                   today_turns=s.today_turns, streak=s.streak, streak_at_risk=s.streak_at_risk,
-                   total_days=s.total_days, makeup_left_this_month=s.makeup_left_this_month,
-                   days=[CalendarDayView(day=d.day, kind=d.kind) for d in s.days])
+    def of(cls, w: WeekStatus) -> "WeekView":
+        return cls(week_start=w.week_start, today=w.today, came=list(w.came), days=w.days, today_done=w.today_done,
+                   today_speaking_seconds=w.today_speaking_ms // 1000, today_turns=w.today_turns,
+                   badges=list(w.badges), next_badge=next((b for b in WEEK_BADGES if b > w.days), None))
 
 
 class FunCardView(BaseModel):
@@ -102,7 +96,7 @@ class FriendshipChangeView(BaseModel):
 
 class SettlementView(BaseModel):
     session_id: int
-    checkin: CheckinView
+    week: WeekView
     analysis: Literal["pending", "ready", "too_short"]
     fun_card: FunCardView | None
     highlight: str | None
@@ -127,7 +121,7 @@ class SettlementView(BaseModel):
         if s.persona_id and s.friendship and s.friendship_before:
             change = FriendshipChangeView(persona_id=s.persona_id, name=name or s.persona_id,
                                           before=LevelView.of(s.friendship_before), after=LevelView.of(s.friendship))
-        return cls(session_id=s.session_id, checkin=CheckinView.of(s.checkin), analysis=s.analysis,
+        return cls(session_id=s.session_id, week=WeekView.of(s.week), analysis=s.analysis,
                    fun_card=card, highlight=s.highlight, hook=s.hook, persona_id=s.persona_id,
                    english_turns=s.english_turns, stars=stars,
                    stars_full_before=sum(1 for star in s.day_stars if star.session_id != s.session_id) == len(STAR_KINDS),
@@ -214,10 +208,6 @@ class WeeklyView(BaseModel):
         )
 
 
-def monday_of(day: date) -> date:
-    return day - timedelta(days=day.weekday())
-
-
 PARENT_STAR_DAYS = 14
 
 
@@ -253,9 +243,9 @@ def learning_router(learning: LearningLoop, require_child: Callable[..., Child],
         earned = {s.kind for s in learning.stars(child, since=today) if s.day == today}
         return MyStarsView(today=[k for k in STAR_KINDS if k in earned], friends=friends(child))
 
-    @router.get("/api/me/checkin")
-    def my_checkin(child: ChildDep) -> CheckinView:
-        return CheckinView.of(learning.checkin(child))
+    @router.get("/api/me/week")
+    def my_week(child: ChildDep) -> WeekView:
+        return WeekView.of(learning.week(child))
 
     @router.get("/api/me/fun-cards")
     def fun_cards(child: ChildDep) -> list[KeptCardView]:
@@ -277,9 +267,10 @@ def learning_router(learning: LearningLoop, require_child: Callable[..., Child],
         start = monday_of(week or learning.today())
         return WeeklyView.of(learning.weekly(child, start))
 
-    @router.get("/api/children/{child_id}/checkin")
-    def child_checkin(child: OwnedDep) -> CheckinView:
-        return CheckinView.of(learning.checkin(child))
+    @router.get("/api/children/{child_id}/week")
+    def child_week(child: OwnedDep, week: date | None = None) -> WeekView:
+        """week 是那一周里的任意一天，不给就是本周。"""
+        return WeekView.of(learning.week(child, week))
 
     @router.get("/api/children/{child_id}/stars")
     def child_stars(child: OwnedDep) -> ParentStarsView:

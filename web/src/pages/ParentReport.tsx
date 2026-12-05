@@ -1,7 +1,7 @@
 import { BookHeart, ChevronLeft, ChevronRight, Eye, Star, Target, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type CheckinView, type EvidenceState, errorText, type ParentStarsView, type WeeklyView } from "../api";
-import { calendarCells } from "../checkin";
+import { api, type EvidenceState, errorText, type ParentStarsView, type WeeklyView, type WeekView } from "../api";
+import { weekCells } from "../week";
 import { LEVEL_TITLE, STAR_TITLE } from "../friendship";
 
 const STATE_LABEL: Record<EvidenceState, string> = {
@@ -17,23 +17,21 @@ function shiftWeek(monday: string, weeks: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** 一个孩子的周报、打卡日历、星星和伙伴。周报和打卡只有技能名和数字；星星带着孩子拿星时说的那句话。 */
+/** 一个孩子的周报、这周来了哪几天、星星和伙伴。周报和本周天数只有技能名和数字；星星带着孩子拿星时说的那句话。 */
 export function ChildReport({ childId }: { childId: number }) {
   const [week, setWeek] = useState<string | null>(null);
   const [report, setReport] = useState<WeeklyView | null>(null);
-  const [checkin, setCheckin] = useState<CheckinView | null>(null);
+  const [days, setDays] = useState<WeekView | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const query = week ? `?week=${week}` : "";
     api<WeeklyView>(`/api/children/${childId}/weekly${query}`).then(setReport, (e) => setError(errorText(e)));
+    api<WeekView>(`/api/children/${childId}/week${query}`).then(setDays, (e) => setError(errorText(e)));
   }, [childId, week]);
-  useEffect(() => {
-    api<CheckinView>(`/api/children/${childId}/checkin`).then(setCheckin, (e) => setError(errorText(e)));
-  }, [childId]);
 
   if (error) return <p className="error">{error}</p>;
-  if (!report || !checkin) return <p className="muted">周报加载中</p>;
+  if (!report || !days) return <p className="muted">周报加载中</p>;
   const isCurrent = report.partial;
 
   return (
@@ -100,21 +98,15 @@ export function ChildReport({ childId }: { childId: number }) {
         <Target size={16} /> 下周重点：{report.next_focus.map((s) => s.name_zh).join("、") || "继续自由聊天"}
       </p>
 
-      <h4>打卡日历</h4>
-      <p className="muted">
-        连续 {checkin.streak} 天，累计 {checkin.total_days} 天，本月补签卡还剩 {checkin.makeup_left_this_month} 张
-      </p>
-      <div className="calendar">
-        {calendarCells(checkin, 35).map((c) => (
-          <div key={c.day} className={`cal-cell ${c.kind}`} title={c.day}>
-            {Number(c.day.slice(8))}
-          </div>
+      <h4>这周来了 {days.days} 天</h4>
+      <p className="muted">开口约 3 分钟或 5 轮算来了一天。来满 3 天、5 天各有一枚周徽章，每周一重新开始。</p>
+      <div className="parent-week">
+        {weekCells(days).map((c) => (
+          <span key={c.label} className={c.mark}>
+            周{c.label}
+          </span>
         ))}
       </div>
-      <p className="legend">
-        <span className="cal-cell practiced" /> 练过 <span className="cal-cell made_up" /> 补签
-        <span className="cal-cell missed" /> 没练
-      </p>
       <ChildStars childId={childId} />
     </div>
   );

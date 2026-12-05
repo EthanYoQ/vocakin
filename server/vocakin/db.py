@@ -138,6 +138,10 @@ MIGRATIONS = (
     ("sessions", "persona_id", "TEXT"),
     ("children", "call_name", "TEXT"),
     ("sessions", "story_level", "INTEGER"),  # 开场讲了哪一级的小故事
+    # 深夜时段默认开启，老账户也一样
+    ("children", "quiet_on", "INTEGER NOT NULL DEFAULT 1"),
+    ("children", "quiet_start", "TEXT NOT NULL DEFAULT '22:00'"),
+    ("children", "quiet_end", "TEXT NOT NULL DEFAULT '06:00'"),
 )
 REPORT_SCHEMA_VERSION = 1
 OP_ORDER = {"delete": 0, "update": 1, "add": 2}
@@ -264,15 +268,15 @@ class Database:
 
     def create_child(self, parent_id: int, *, nickname: str, grade: str, username: str,
                      password_hash: str, level: str, daily_minutes_limit: int, turn_mode: str,
-                     level_source: str = "default") -> Child:
+                     level_source: str = "default", quiet_on: bool = True) -> Child:
         if self._username_taken(username):
             raise ValueError(USERNAME_TAKEN)
         cur = self._conn.execute(
             """INSERT INTO children (parent_id, nickname, grade, username, password_hash, level,
-                                     daily_minutes_limit, turn_mode, level_source)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                     daily_minutes_limit, turn_mode, level_source, quiet_on)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (parent_id, nickname, grade, username, password_hash, level, daily_minutes_limit, turn_mode,
-             level_source),
+             level_source, quiet_on),
         )
         child = self.get_child(cur.lastrowid)
         assert child
@@ -586,6 +590,16 @@ class Database:
             (child_id, persona_id),
         ).fetchall()
         return {r["story_level"] for r in rows}
+
+    def companion_spoke_since(self, child_id: int, since: datetime) -> bool:
+        """since 之后开始的会话里伙伴有没有开过口。"""
+        row = _one(
+            self._conn,
+            """SELECT 1 FROM sessions s WHERE child_id = ? AND started_at >= ?
+                 AND EXISTS (SELECT 1 FROM transcript_lines t WHERE t.session_id = s.id AND t.speaker = 'companion')""",
+            (child_id, _ts(since)),
+        )
+        return row is not None
 
     def keep_fun_card(self, child_id: int, session_id: int, title: str | None, at: datetime) -> None:
         """收进趣事集，可带孩子改过的标题。重复调用只更新标题。"""

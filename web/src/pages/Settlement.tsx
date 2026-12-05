@@ -2,8 +2,6 @@ import {
   ArrowLeft,
   BookHeart,
   BookOpen,
-  Check,
-  Flame,
   LoaderCircle,
   LogOut,
   MessageCircleQuestion,
@@ -12,31 +10,31 @@ import {
   Quote,
   Sparkles,
   Star,
-  Ticket,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useState } from "react";
 import {
   api,
   ApiError,
-  type CheckinView,
   errorText,
   type FriendView,
   type KeptCardView,
   type MyStarsView,
   type SettlementView,
   type StarView,
+  type WeekView,
 } from "../api";
-import { calendarCells, type CellKind, madeUpYesterday, turnsToGo } from "../checkin";
 import { companionColors } from "../companion/registry";
 import { LEVEL_TITLE, nextStoryText, segments, STAR_TITLE, starHint } from "../friendship";
 import { SegmentBar } from "../Stars";
+import { turnsToGo } from "../week";
+import { WeekBlock } from "../WeekBlock";
 
 const POLL_MS = 2000;
 const POLL_LIMIT_MS = 60_000;
 // 星星一颗一颗揭晓的间隔，和 styles.css 里 .reveal-star 的 animation-delay 对应
 const REVEAL_STEP_S = 0.5;
 
-/** 聊天结束后的结算页：先揭晓今天的星星和好友进度，再是趣事卡、高光句、明日悬念和打卡。
+/** 聊天结束后的结算页：先揭晓今天的星星和好友进度，再是趣事卡、高光句、明日悬念和本周来了几天。
  *  星星要等会后分析结清才定，分析没完成时星星区只显示在整理。 */
 export function SettlementPage(props: {
   companion: string;
@@ -157,7 +155,10 @@ export function SettlementPage(props: {
             </p>
           </section>
         )}
-        <CheckinHero checkin={view.checkin} />
+        <WeekBlock
+          week={view.week}
+          note={view.week.today_done ? "今天算来过啦" : `再聊 ${turnsToGo(view.week)} 轮，今天就算来过`}
+        />
 
         <div className="reveal-actions">
           <button className="reveal-home" onClick={props.onHome}>
@@ -228,54 +229,6 @@ function FriendCard({ change }: { change: NonNullable<SettlementView["friendship
   );
 }
 
-function CheckinHero({ checkin }: { checkin: CheckinView }) {
-  const togo = turnsToGo(checkin);
-  return (
-    <section className={`reveal-card checkin-hero ${checkin.today_done ? "lit" : ""}`}>
-      <div className="flame">
-        <Flame size={44} strokeWidth={2.2} />
-      </div>
-      <div className="stack tight">
-        <p className="hero-title">{checkin.today_done ? "今天点亮啦！" : `再聊 ${togo} 轮就能点亮今天`}</p>
-        <p className="hero-sub">
-          已经连续 <strong className="streak-number">{checkin.streak}</strong> 天
-        </p>
-        {checkin.today_done && madeUpYesterday(checkin) && (
-          <p className="makeup-note">
-            <Ticket size={18} /> 补签卡帮你补上了昨天，连续没有断
-          </p>
-        )}
-      </div>
-      <WeekStrip checkin={checkin} />
-    </section>
-  );
-}
-
-const CELL_LABEL: Record<CellKind, string> = {
-  practiced: "练过",
-  made_up: "补签",
-  missed: "没练",
-  today: "今天",
-  none: "",
-};
-
-export function WeekStrip({ checkin, days = 7 }: { checkin: CheckinView; days?: number }) {
-  const cells = calendarCells(checkin, days);
-  return (
-    <div className="week-strip">
-      {cells.map((c) => (
-        <div key={c.day} className={`day-cell ${c.kind}`} title={`${c.day} ${CELL_LABEL[c.kind]}`}>
-          <span className="dot">
-            {c.kind === "practiced" && <Check size={16} strokeWidth={3} />}
-            {c.kind === "made_up" && <Ticket size={14} />}
-          </span>
-          <span className="day-num">{Number(c.day.slice(8))}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function FunCardEditor({ sessionId, card }: { sessionId: number; card: NonNullable<SettlementView["fun_card"]> }) {
   const [title, setTitle] = useState(card.title);
   const [editing, setEditing] = useState(false);
@@ -336,7 +289,7 @@ function FunCardEditor({ sessionId, card }: { sessionId: number; card: NonNullab
 
 const FUN_COLORS = ["#fff", "#ff9354", "#c3b4ff", "#fff"];
 
-/** 「我的」：伙伴相册、趣事集，以及首页收起来的入口（上次的结算、伙伴名字、退出登录）。 */
+/** 「我的」：本周来了几天、伙伴相册、趣事集，以及首页收起来的入口（上次的结算、伙伴名字、退出登录）。 */
 export function MePage(props: {
   childName: string;
   companion: string;
@@ -346,13 +299,13 @@ export function MePage(props: {
   onLogout: () => void;
 }) {
   const [cards, setCards] = useState<KeptCardView[] | null>(null);
-  const [checkin, setCheckin] = useState<CheckinView | null>(null);
+  const [week, setWeek] = useState<WeekView | null>(null);
   const [friends, setFriends] = useState<FriendView[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     api<KeptCardView[]>("/api/me/fun-cards").then(setCards, (e) => setError(errorText(e)));
-    api<CheckinView>("/api/me/checkin").then(setCheckin, () => setCheckin(null));
+    api<WeekView>("/api/me/week").then(setWeek, () => setWeek(null));
     api<MyStarsView>("/api/me/stars").then((v) => setFriends(v.friends), () => setFriends([]));
   }, []);
   const opened = friends.find((f) => f.persona_id === open);
@@ -365,11 +318,7 @@ export function MePage(props: {
         </button>
         <h1 lang="en">{props.childName}</h1>
       </header>
-      {checkin?.streak_at_risk && (
-        <p className="makeup-note">
-          <Ticket size={18} /> 昨天没聊，今天聊完会自动用补签卡，连续不会断
-        </p>
-      )}
+      {week && <WeekBlock week={week} />}
 
       <section className="me-section">
         <h2>伙伴相册</h2>
@@ -419,7 +368,7 @@ export function MePage(props: {
       </section>
 
       <section className="me-section me-links">
-        {!!checkin?.total_days && (
+        {(!!week?.days || friends.some((f) => f.points > 0)) && (
           <button className="pill" onClick={props.onOpenLast}>
             <Sparkles size={18} /> 上次聊天的结算
           </button>

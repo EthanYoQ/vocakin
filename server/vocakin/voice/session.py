@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from loguru import logger
 from pipecat.frames.frames import InterruptionWorkerFrame, LLMMessagesAppendFrame, LLMRunFrame
@@ -23,7 +24,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from .. import config
 from ..db import Database, now_utc
-from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, WRAP_UP_MESSAGE
+from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, REST_MESSAGE, WRAP_UP_MESSAGE
 from ..models import Goal, Provider, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import build_voice_setup
@@ -35,6 +36,34 @@ AWAY_MESSAGE_TYPE = "away"
 SESSION_ERROR_KIND = "session_error"
 SESSION_REPLACED_KIND = "session_replaced"
 SESSION_REPLACED_TEXT = "你在别的页面开始了新的聊天，这里先结束啦。"
+REST_SUGGESTED_KIND = "rest_suggested"
+
+CueKind = Literal["rest", "wrap_up", "end"]
+
+
+@dataclass(frozen=True)
+class Cue:
+    at: float  # 伙伴开场后的秒数
+    kind: CueKind
+
+
+def session_cues(remaining_seconds: int, *, rest_after: int = config.REST_SUGGEST_SECONDS,
+                 grace: int = config.WRAP_UP_GRACE_SECONDS,
+                 min_lead: int = config.REST_SUGGEST_MIN_LEAD_SECONDS) -> list[Cue]:
+    """一次会话里服务端按时间主动做的事：聊满一阵提议休息（至多一次），到点收尾，再结束。
+    剩余时长已经算上了每日上限和深夜时段，两种到点都走同一个收尾。"""
+    wrap_at = max(0, remaining_seconds - grace)
+    rest = [Cue(rest_after, "rest")] if rest_after + min_lead <= wrap_at else []
+    return [*rest, Cue(wrap_at, "wrap_up"), Cue(wrap_at + grace, "end")]
+
+
+async def play_cues(cues: list[Cue], act: Callable[[CueKind], Awaitable[None]],
+                    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    elapsed = 0.0
+    for cue in cues:
+        await sleep(max(0.0, cue.at - elapsed))
+        elapsed = cue.at
+        await act(cue.kind)
 
 
 @dataclass(frozen=True)
@@ -190,12 +219,17 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
 
-    async def daily_limit_guard() -> None:
-        await asyncio.sleep(max(0, plan.remaining_seconds - config.WRAP_UP_GRACE_SECONDS))
-        logger.info(f"孩子 {plan.child_id} 到达今日时长上限，开始收尾")
-        await worker.queue_frames([user_note(WRAP_UP_MESSAGE)])
-        await asyncio.sleep(config.WRAP_UP_GRACE_SECONDS)
-        await worker.end(reason="daily_limit")
+    async def on_cue(kind: CueKind) -> None:
+        match kind:
+            case "rest":
+                logger.info(f"孩子 {plan.child_id} 这次聊满 {config.REST_SUGGEST_SECONDS} 秒，伙伴提议休息")
+                await worker.queue_frames([user_note(REST_MESSAGE)])
+                await rtvi.send_server_message({"kind": REST_SUGGESTED_KIND})
+            case "wrap_up":
+                logger.info(f"孩子 {plan.child_id} 到达今日时长上限或深夜时段，开始收尾")
+                await worker.queue_frames([user_note(WRAP_UP_MESSAGE)])
+            case "end":
+                await worker.end(reason="daily_limit")
 
     async def replaced_watch() -> None:
         await handle.stop_requested.wait()
@@ -213,7 +247,7 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
     @transport.event_handler("on_client_connected")
     async def on_client_connected(_transport, _client):
         nonlocal guard
-        guard = asyncio.create_task(daily_limit_guard())
+        guard = asyncio.create_task(play_cues(session_cues(plan.remaining_seconds), on_cue))
         context.add_message({"role": "user", "content": plan.opening})
         await worker.queue_frames([LLMRunFrame()])
 

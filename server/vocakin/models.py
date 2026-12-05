@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal, get_args
 
 Provider = Literal["openai", "gemini"]
@@ -41,10 +41,28 @@ class Child:
     turn_mode: TurnMode
     level_source: LevelSource = "default"
     call_name: str | None = None  # 孩子想让伙伴怎么叫自己；没说过就是 None，先用昵称
+    # 深夜时段（孩子时区，"HH:MM"）。关掉时保留时间，家长再打开不用重填
+    quiet_on: bool = True
+    quiet_start: str = "22:00"
+    quiet_end: str = "06:00"
 
     @property
     def name_for_companion(self) -> str:
         return self.call_name or self.nickname
+
+    @property
+    def quiet_hours(self) -> "QuietHours | None":
+        if not self.quiet_on:
+            return None
+        return QuietHours(time.fromisoformat(self.quiet_start), time.fromisoformat(self.quiet_end))
+
+
+@dataclass(frozen=True)
+class QuietHours:
+    """不能开聊的时段，start 到 end，end 早于 start 就是跨零点。"""
+
+    start: time
+    end: time
 
 
 MAX_CALL_NAME = 32
@@ -283,26 +301,32 @@ class DayPractice:
     turns: int
 
 
-CalendarKind = Literal["practiced", "made_up", "missed"]
+WEEK_BADGES = (3, 5)  # 一周来满 3 天、5 天各一枚徽章，5 天封顶，不鼓励天天来
 
 
 @dataclass(frozen=True)
-class CalendarDay:
-    day: date
-    kind: CalendarKind
+class WeekStatus:
+    """一周（周一起）来了哪几天。"来了一天"沿用打卡口径：当天开口约 3 分钟或 5 轮。
+    每周一从零开始，没有"断了"这回事。"""
 
-
-@dataclass(frozen=True)
-class CheckinStatus:
-    today: date
-    today_done: bool
+    week_start: date
+    today: date  # 看过去的周时不在这一周里
+    came: tuple[bool, ...]  # 周一到周日
     today_speaking_ms: int
     today_turns: int
-    streak: int
-    streak_at_risk: bool  # 昨天断了、补签卡还在：今天练完就自动补上
-    total_days: int
-    makeup_left_this_month: int
-    days: tuple[CalendarDay, ...]  # 最近 35 天
+
+    @property
+    def days(self) -> int:
+        return sum(self.came)
+
+    @property
+    def today_done(self) -> bool:
+        index = (self.today - self.week_start).days
+        return 0 <= index < 7 and self.came[index]
+
+    @property
+    def badges(self) -> tuple[int, ...]:
+        return tuple(b for b in WEEK_BADGES if self.days >= b)
 
 
 TopicKind = Literal["hook", "persona", "general"]
@@ -332,6 +356,7 @@ class SessionBrief:
     hook_zh: str | None = None
     topic: TopicCard | None = None  # 孩子点的话题卡；随便聊和接着聊时为空
     story: CompanionStory | None = None  # 新解锁、还没讲过的小故事；接着聊和还没称呼时为空
+    stars_yesterday: bool = False  # 昨天三颗星拿满、今天还没聊过：开场夸一句；接着聊时为 False
 
     @property
     def placement(self) -> bool:
@@ -373,7 +398,7 @@ AnalysisView = Literal["pending", "ready", "too_short"]
 @dataclass(frozen=True)
 class Settlement:
     session_id: int
-    checkin: CheckinStatus
+    week: WeekStatus
     analysis: AnalysisView
     fun_card: FunCard | None
     fun_card_title: str | None  # 孩子改过的标题；没改是 None

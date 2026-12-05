@@ -24,6 +24,14 @@ WRAP_UP_MESSAGE = (
     "[Time is almost up for today. In one or two sentences, warmly wrap up the chat, "
     "praise one thing the child said, and leave one small question about their own story for next time.]"
 )
+# 聊满一阵提议休息：只给建议，不说教，也不暗示继续聊会怎样，孩子说要接着聊就接着聊
+REST_MESSAGE = ("[You two have been chatting for a while. In one or two gentle sentences, suggest a short break, "
+                "like standing up to stretch or having some water, and say they can keep chatting if they like. "
+                "Do not lecture and do not say what happens if they keep going. Then follow what the child picks.]")
+# 昨天三颗星拿满后今天第一场的开场附加一句，加在开场说明的开头。小故事开场例外：
+# 实测"照原文讲"会盖过开头这句，模型直接跳过，所以小故事模板里单独留了一步（STORY_PRAISE）
+STARS_YESTERDAY = ('The child earned all three stars yesterday. Your first words must be a hi plus one short line '
+                   'like "You got all three stars yesterday!" Do not skip it. After that, follow the rest: ')
 OPENING_MESSAGE = "[The child just joined. Greet them by name in one short sentence and ask one easy question.]"
 OPENING_WITH_MEMORIES = ("[The child just joined. Greet them by name in a few words and ask one short question "
                          "about something you remember from last time.]")
@@ -35,11 +43,13 @@ OPENING_ASK_NAME = ("[The child just joined. Greet them{intro}, then ask in one 
 OPENING_TOPIC = ("[The child just joined and tapped today's topic card. Greet them by name in a few words, then start "
                  "the topic. {opener}]")
 # 小故事是我们写死的一句引子加一个问题，要照原文说，不能被后面的"问二选一"说明改写
-OPENING_STORY = ('[The child just joined. Say hi with just their name, then tell them this little story about '
-                 'yourself, word for word: "{story}" Then wait for their answer.]')
-OPENING_STORY_TOPIC = ("[The child just joined and tapped today's topic card. Say hi with just their name, then "
-                       'tell them this little story about yourself, word for word: "{story}" After the child '
+OPENING_STORY = ('[The child just joined. Say hi with just their name, {praise}then tell them this little story '
+                 'about yourself, word for word: "{story}" Then wait for their answer.]')
+OPENING_STORY_TOPIC = ("[The child just joined and tapped today's topic card. Say hi with just their name, {praise}"
+                       'then tell them this little story about yourself, word for word: "{story}" After the child '
                        'answers and you reply, move on to the topic. {opener}]')
+STORY_PRAISE = 'then say "You got all three stars yesterday!", '
+
 TOPIC_LINE = ("Today's topic, picked by the child: \"{title}\". {opener} If the child wants to talk about "
               "something else, follow the child.")
 PLACEMENT_LEVEL = "not known yet (start very simple)"
@@ -87,14 +97,17 @@ _EASY_LEVELS = frozenset({"L1", "L2"})
 def opening_message(brief: SessionBrief, child: Child) -> str:
     """开场说明。新手阶段孩子最容易在开场愣住：L1、L2 和定级前一律先问二选一，一个词就能答。"""
     message = _opening(brief, child)
-    if brief.resume or tells_story(brief, child):
-        return message
-    easy = brief.placement or brief.first_meeting or child.level in _EASY_LEVELS
-    return message.removesuffix("]") + (EASY_QUESTION if easy else CONCRETE_QUESTION)
+    if not (brief.resume or tells_story(brief, child)):
+        easy = brief.placement or brief.first_meeting or child.level in _EASY_LEVELS
+        message = message.removesuffix("]") + (EASY_QUESTION if easy else CONCRETE_QUESTION)
+    if brief.stars_yesterday and not (brief.resume or tells_story(brief, child)):
+        message = "[" + STARS_YESTERDAY + message.removeprefix("[")
+    return message
 
 
 def tells_story(brief: SessionBrief, child: Child) -> bool:
-    """开场优先级：断线续聊 > 还没称呼 > 新解锁的小故事 > 孩子点的话题卡 > 原有逻辑。"""
+    """开场优先级：断线续聊 > 还没称呼 > 新解锁的小故事 > 孩子点的话题卡 > 原有逻辑。
+    昨天三颗星的那句是附加在前面的一小句，除了断线续聊，哪种开场都带。"""
     return brief.story is not None and not brief.resume and child.call_name is not None
 
 
@@ -104,10 +117,11 @@ def _opening(brief: SessionBrief, child: Child) -> str:
     if child.call_name is None:
         intro = " and say your name" if brief.first_meeting else ""
         return OPENING_ASK_NAME.format(intro=intro, nickname=child.nickname)
+    praise = STORY_PRAISE if brief.stars_yesterday else ""
     if brief.story and brief.topic:
-        return OPENING_STORY_TOPIC.format(story=brief.story.en, opener=brief.topic.opener)
+        return OPENING_STORY_TOPIC.format(story=brief.story.en, opener=brief.topic.opener, praise=praise)
     if brief.story:
-        return OPENING_STORY.format(story=brief.story.en)
+        return OPENING_STORY.format(story=brief.story.en, praise=praise)
     if brief.topic:
         return OPENING_TOPIC.format(opener=brief.topic.opener)
     if brief.first_meeting:

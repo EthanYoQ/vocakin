@@ -364,13 +364,13 @@ async def prepare_child(base: str, api_key: str, provider: str, turn_mode: str, 
         ok(await parent.post("/api/login", json={"username": PARENT[0], "password": PARENT[1]}))
         resp = await parent.post("/api/children", json={
             "nickname": "Probe", "grade": "3", "username": CHILD[0], "password": CHILD[1],
-            "daily_minutes_limit": 240, "turn_mode": turn_mode})
+            "daily_minutes_limit": 240, "turn_mode": turn_mode, "quiet_on": False})
         if resp.status_code == 409:
             child = next(c for c in ok(await parent.get("/api/children")) if c["username"] == CHILD[0])
         else:
             child = ok(resp)
         ok(await parent.patch(f"/api/children/{child['id']}",
-                              json={"turn_mode": turn_mode, "daily_minutes_limit": 240}))
+                              json={"turn_mode": turn_mode, "daily_minutes_limit": 240, "quiet_on": False}))
         ok(await parent.put(f"/api/children/{child['id']}/key", json={"provider": provider, "api_key": api_key}))
     kid = httpx.AsyncClient(base_url=base, timeout=30)
     ok(await kid.post("/api/login", json={"username": CHILD[0], "password": CHILD[1]}))
@@ -1038,7 +1038,7 @@ async def run_story(args, key: str, clips) -> None:
             evidence["sessions"].append(item)
             show(f"第 {index + 1} 场 {name}", item)
             if index == 0:
-                # 第 1 场挪到前天：第 2、3 场在今天，复测项到期，昨天由补签卡补上
+                # 第 1 场挪到前天：第 2、3 场在今天，复测项到期
                 shift_session(db_path, session["id"], -timedelta(days=2))
             elif index == 1:
                 # 第 2 场挪到 30 分钟前，第 3 场不走"接着聊"
@@ -1048,9 +1048,9 @@ async def run_story(args, key: str, clips) -> None:
             await kid.aclose()
             kid = httpx.AsyncClient(base_url=base, timeout=30)
             ok(await kid.post("/api/login", json={"username": CHILD[0], "password": CHILD[1]}))
-        evidence["checkin"] = ok(await kid.get("/api/me/checkin"))
+        evidence["week"] = ok(await kid.get("/api/me/week"))
         evidence["fun_cards_before_keep"] = ok(await kid.get("/api/me/fun-cards"))
-        show("打卡接口", evidence["checkin"])
+        show("本周天数接口", evidence["week"])
         await kid.aclose()
         out.write_text(json.dumps(evidence, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     finally:

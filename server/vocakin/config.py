@@ -47,6 +47,10 @@ THINK_HOLD_MAX_SECONDS = 60
 CHILD_TIMEZONE = ZoneInfo("Asia/Shanghai")
 DEFAULT_DAILY_MINUTES = 30
 WRAP_UP_GRACE_SECONDS = 30
+# 一次会话聊满这么久，伙伴提议休息一下（只提一次）。环境变量只给本机实测用短阈值
+REST_SUGGEST_SECONDS = int(os.environ.get("VOCAKIN_REST_SUGGEST_SECONDS", 20 * 60))
+# 提议离到点收尾不到这么久就不提了，免得刚说完休息又说再见
+REST_SUGGEST_MIN_LEAD_SECONDS = 120
 
 SESSION_COOKIE = "vocakin_session"
 SESSION_TTL_DAYS = 30

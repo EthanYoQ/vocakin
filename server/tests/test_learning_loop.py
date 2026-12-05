@@ -281,7 +281,7 @@ async def test_settlement_pending_then_ready_and_fun_card_keep_with_title(env):
                                  "highlight": {"line": 2, "quote": "I went to the park 0."}}), clock=clock)
     child = db.get_child(cid)
     first = loop.settlement(child)
-    assert first.analysis == "pending" and first.checkin.today_done and first.checkin.streak == 1
+    assert first.analysis == "pending" and first.week.today_done and first.week.days == 1
     await loop.process_due()
     ready = loop.settlement(child)
     assert ready.analysis == "ready" and ready.fun_card.title == "Dog Day!" and not ready.fun_card_kept

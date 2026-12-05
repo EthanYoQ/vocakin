@@ -4,7 +4,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from vocakin.learning.progress import (
-    checkin_status,
     choose_goal,
     day_practices,
     english_counts,
@@ -14,6 +13,7 @@ from vocakin.learning.progress import (
     review_key,
     review_queue,
     skill_standings,
+    week_status,
     weekly_report,
 )
 from vocakin.models import (
@@ -28,6 +28,7 @@ from vocakin.models import (
     SessionReport,
     SkillEvidence,
     SkillGoal,
+    WeekStatus,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -55,40 +56,44 @@ def span(start: date, end: date) -> list[date]:
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-# 补签规则：docs/architecture/learning-loop-B.md §8.1 的 8 行例子表
-CHECKIN_TABLE = [
-    (span(d(12, 1), d(12, 5)), d(12, 5), 5, False, 5, 1),
-    (span(d(12, 1), d(12, 4)), d(12, 5), 4, False, 4, 1),
-    (span(d(12, 1), d(12, 3)), d(12, 5), 3, True, 3, 1),
-    (span(d(12, 1), d(12, 3)) + [d(12, 5)], d(12, 5), 4, False, 4, 0),
-    (span(d(12, 1), d(12, 3)) + span(d(12, 5), d(12, 9)) + [d(12, 11)], d(12, 11), 1, False, 9, 0),
-    (span(d(11, 27), d(11, 29)) + [d(12, 1)], d(12, 1), 4, False, 4, 1),
-    (span(d(12, 1), d(12, 3)) + [d(12, 6)], d(12, 6), 1, False, 4, 1),
-    (span(d(12, 1), d(12, 3)), d(12, 6), 0, False, 3, 1),
-]
+# 2026-11-30 和 12-07 都是周一
+def came(days: list[date], today: date, week_start: date | None = None) -> WeekStatus:
+    return week_status([DayPractice(x, 0, 5) for x in days], today, week_start)
 
 
-@pytest.mark.parametrize("row", range(len(CHECKIN_TABLE)), ids=lambda i: f"row{i + 1}")
-def test_checkin_makeup_table(row):
-    done, today, streak, at_risk, total, left = CHECKIN_TABLE[row]
-    status = checkin_status([DayPractice(x, 0, 5) for x in done], today)
-    assert (status.streak, status.streak_at_risk, status.total_days, status.makeup_left_this_month) == \
-        (streak, at_risk, total, left)
+def test_week_counts_from_monday():
+    w = came([d(11, 29), d(11, 30), d(12, 2), d(12, 3)], d(12, 3))
+    assert w.week_start == d(11, 30)
+    assert w.came == (True, False, True, True, False, False, False)
+    assert w.days == 3 and w.today_done
 
 
-def test_checkin_calendar_marks_made_up_and_missed_days():
-    days = [DayPractice(x, 0, 5) for x in span(d(12, 1), d(12, 3)) + span(d(12, 5), d(12, 9)) + [d(12, 11)]]
-    kinds = {c.day: c.kind for c in checkin_status(days, d(12, 11)).days}
-    assert kinds[d(12, 4)] == "made_up"
-    assert kinds[d(12, 10)] == "missed"
-    assert kinds[d(12, 11)] == "practiced"
+def test_week_resets_on_monday_without_any_break():
+    w = came(span(d(11, 30), d(12, 6)), d(12, 7))
+    assert w.week_start == d(12, 7) and w.days == 0 and not w.today_done
+    assert w.badges == ()
 
 
-def test_checkin_threshold_is_three_minutes_or_five_turns():
-    assert checkin_status([DayPractice(d(12, 5), 180_000, 1)], d(12, 5)).today_done
-    assert checkin_status([DayPractice(d(12, 5), 0, 5)], d(12, 5)).today_done
-    short = checkin_status([DayPractice(d(12, 5), 179_999, 4)], d(12, 5))
-    assert not short.today_done and short.streak == 0 and short.today_turns == 4
+def test_week_badges_at_three_and_five_days_and_stop_at_five():
+    assert came(span(d(11, 30), d(12, 1)), d(12, 1)).badges == ()
+    assert came(span(d(11, 30), d(12, 2)), d(12, 2)).badges == (3,)
+    assert came(span(d(11, 30), d(12, 3)), d(12, 3)).badges == (3,)
+    assert came(span(d(11, 30), d(12, 4)), d(12, 4)).badges == (3, 5)
+    assert came(span(d(11, 30), d(12, 6)), d(12, 6)).badges == (3, 5)
+
+
+def test_week_threshold_is_three_minutes_or_five_turns():
+    assert week_status([DayPractice(d(12, 5), 180_000, 1)], d(12, 5)).today_done
+    assert week_status([DayPractice(d(12, 5), 0, 5)], d(12, 5)).today_done
+    short = week_status([DayPractice(d(12, 5), 179_999, 4)], d(12, 5))
+    assert not short.today_done and short.days == 0 and short.today_turns == 4
+
+
+def test_past_week_is_read_whole_and_future_week_falls_back_to_this_week():
+    past = came([d(11, 30), d(12, 6), d(12, 7)], d(12, 9), week_start=d(12, 2))
+    assert past.week_start == d(11, 30) and past.days == 2 and not past.today_done
+    future = came([d(12, 7)], d(12, 9), week_start=d(12, 21))
+    assert future.week_start == d(12, 7) and future.days == 1
 
 
 def test_day_practices_uses_child_timezone_and_sums_sessions():

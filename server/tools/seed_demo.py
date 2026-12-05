@@ -1,4 +1,4 @@
-"""给界面截图用的演示数据：一个家长、一个孩子、两周的练习和会后报告（含一次补签、一张收藏的趣事卡）。
+"""给界面截图用的演示数据：一个家长、一个孩子、两周的练习和会后报告（本周有没来的一天、一张收藏的趣事卡）。
 
 用法（在 server 目录）：
     uv run python tools/seed_demo.py --data-dir <空目录>
@@ -30,7 +30,7 @@ from vocakin.security import KeyCipher, hash_password  # noqa: E402
 
 SECRET = "demo-secret-key-123456"
 
-# (几天前, 孩子说了几句, 证据, 趣事卡)；4 天前没练，由补签卡补上
+# (几天前, 孩子说了几句, 证据, 趣事卡)；4 天前没练
 PLAN = [
     (13, 6, [("L2-03", "modelled")], None),
     (12, 6, [("L2-04", "modelled")], None),

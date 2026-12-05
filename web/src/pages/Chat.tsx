@@ -14,6 +14,8 @@ import {
   Lightbulb,
   MessageSquarePlus,
   Mic,
+  Moon,
+  Pause,
   PhoneOff,
   Play,
   Turtle,
@@ -21,7 +23,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ApiError, api, type ChildView, errorText, type MyStarsView, type TopicView } from "../api";
+import { ApiError, api, type ChildView, errorText, type MyStarsView, type TopicView, type WeekView } from "../api";
 import { type AvatarKind, avatarReducer, initialAvatar } from "../avatar";
 import { Companion3D } from "../companion/Companion3D";
 import { CompanionSwitcher } from "../companion/CompanionSwitcher";
@@ -29,6 +31,7 @@ import { companionColors } from "../companion/registry";
 import { TOPIC_COLORS, offerEndpoint, topicIcon, topicLabel } from "../topics";
 import { MePage, SettlementPage } from "./Settlement";
 import { FriendBadge, TodayStars } from "../Stars";
+import { WeekDots } from "../WeekBlock";
 import { useSayAloud } from "../sayAloud";
 import { BOT_AUDIBLE_LEVEL, type StuckEvent, initialStuck, nextDeadline, sayThisFor, stuckReducer } from "../stuck";
 import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
@@ -124,6 +127,10 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   const [showMe, setShowMe] = useState(false);
   const [topics, setTopics] = useState<TopicView[] | null>(null);
   const [stars, setStars] = useState<MyStarsView | null>(null);
+  const [week, setWeek] = useState<WeekView | null>(null);
+  // 深夜时段或今天时间用完：首页先说清楚。按钮不禁用，页面开过夜也能点，点的时候再问一次服务端
+  const [closed, setClosed] = useState("");
+  const [restOffered, setRestOffered] = useState(false);
   const [waveKey, setWaveKey] = useState(0);
   const greeted = useRef(false);
   const pausing = useRef(false);
@@ -151,6 +158,14 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     api<MyStarsView>("/api/me/stars").then(
       (v) => alive && setStars(v),
       () => alive && setStars(null),
+    );
+    api<WeekView>("/api/me/week").then(
+      (v) => alive && setWeek(v),
+      () => alive && setWeek(null),
+    );
+    api("/api/session/preflight").then(
+      () => alive && setClosed(""),
+      (e) => alive && setClosed(e instanceof ApiError && (e.status === 403 || e.status === 429) ? e.message : ""),
     );
     return () => {
       alive = false;
@@ -232,6 +247,7 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   useRTVIClientEvent(RTVIEvent.ServerMessage, (data) => {
     const msg = data as { kind?: string; message?: string };
     if ((msg.kind === "session_error" || msg.kind === "session_replaced") && msg.message) setError(msg.message);
+    if (msg.kind === "rest_suggested") setRestOffered(true);
   });
   // 连接过程中直连失败会自己断开并报错，这些由 start 的 catch 统一处理，不打断回退
   useRTVIClientEvent(RTVIEvent.Error, (message) => {
@@ -257,12 +273,14 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     setError("");
     setLines([]);
     setHeard(null);
+    setRestOffered(false);
     dispatchStuck({ type: "reset" });
     greeted.current = false;
     setPhase("connecting");
     try {
       // 先预检，让"没配 key""今天时间用完"这类原因用中文显示，而不是 WebRTC 握手失败
       await api("/api/session/preflight");
+      setClosed("");
       // 先单独要一次麦克风权限再计时，孩子慢慢点"允许"不会被误判成直连失败
       const permission = await navigator.mediaDevices.getUserMedia({ audio: true });
       permission.getTracks().forEach((t) => t.stop());
@@ -285,7 +303,8 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
       setRoute(used);
       setPhase("live");
     } catch (e) {
-      setError(await startFailureText(e));
+      if (e instanceof ApiError && (e.status === 403 || e.status === 429)) setClosed(e.message);
+      else setError(await startFailureText(e));
       setPhase("ready");
       // 连接中的断开事件被忽略了，这里补上收尾，免得形象停在"在说"
       dispatch({ type: "sessionEnded" });
@@ -364,6 +383,7 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
         {ready ? (
           <>
             <span className="home-brand">VocaKin</span>
+            {week && <WeekDots week={week} />}
             <div className="home-id">
               <h1 className="home-name" style={{ "--fit": longestWord(name) } as CSSProperties}>
                 {breakableName(name)}
@@ -424,15 +444,25 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
                 <span>今天的星星</span>
               </div>
             )}
-            <button className="me-pill" onClick={() => setShowMe(true)} aria-label="我的：伙伴相册、趣事集和设置">
-              <span className="me-initial">{meInitial}</span>我的
+            <button
+              className="me-pill"
+              onClick={() => setShowMe(true)}
+              aria-label={`我的：${week ? `本周来了 ${week.days} 天，` : ""}伙伴相册、趣事集和设置`}
+            >
+              <span className="me-initial">{meInitial}</span>我的{week && ` · 本周 ${week.days} 天`}
             </button>
           </div>
           <div className="home-head">
             <h2>今天聊点什么？</h2>
             {topics && topics.length > 1 && <span className="swipe-hint">左右滑 · {topics.length} 张</span>}
           </div>
-          {error && <p className="error home-error">{error}</p>}
+          {closed && (
+            <p className="home-closed">
+              <Moon size={22} strokeWidth={2.25} />
+              {closed}
+            </p>
+          )}
+          {error && error !== closed && <p className="error home-error">{error}</p>}
           {!!topics?.length && (
             <div className="topic-row">
               {topics.map((t) => {
@@ -479,7 +509,21 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
             </div>
           ) : (
             <>
-              {live && (
+              {live && restOffered && (
+                <div className="rest-offer">
+                  <h2>聊了好一会儿啦</h2>
+                  <p>起来动一动、喝口水吧。想接着聊也可以。</p>
+                  <div className="rest-actions">
+                    <button onClick={stop}>
+                      <Pause size={20} strokeWidth={2.25} /> 休息一下
+                    </button>
+                    <button className="dark" onClick={() => setRestOffered(false)}>
+                      <Play size={20} strokeWidth={2.25} /> 接着聊
+                    </button>
+                  </div>
+                </div>
+              )}
+              {live && !restOffered && (
                 <div className="say-this">
                   <div className="say-head">
                     <h2>可以这样说</h2>

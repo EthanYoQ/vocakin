@@ -86,7 +86,7 @@ async def test_parent_endpoints_never_contain_chat_text(learning_app):
     child_side = kid.get("/api/me/settlement").text
     assert SENTINEL in child_side  # 孩子自己的结算页可以看到自己的话
     # 星星接口只带星星对应的那句话；这里没有长句星和好奇星，所以也不能出现任何原话
-    for path in (f"/api/children/{child_id}/weekly", f"/api/children/{child_id}/checkin", "/api/children",
+    for path in (f"/api/children/{child_id}/weekly", f"/api/children/{child_id}/week", "/api/children",
                  f"/api/children/{child_id}/stars"):
         r = parent.get(path)
         assert r.status_code == 200, path
@@ -102,7 +102,7 @@ async def test_settlement_flow_and_fun_card_endpoints(learning_app):
     assert kid.get("/api/me/settlement").status_code == 404
     sid = add_session(app, child_id)
     pending = kid.get("/api/me/settlement").json()
-    assert pending["analysis"] == "pending" and pending["checkin"]["today_done"]
+    assert pending["analysis"] == "pending" and pending["week"]["today_done"]
     await loop.process_due()
     ready = kid.get("/api/me/settlement").json()
     assert ready["analysis"] == "ready" and ready["fun_card"]["kept"] is False and ready["hook"]
@@ -112,7 +112,13 @@ async def test_settlement_flow_and_fun_card_endpoints(learning_app):
     assert kid.put(f"/api/me/fun-cards/{sid + 9}", json={}).status_code == 404
     assert parent.get("/api/me/settlement").status_code == 403
     assert kid.get(f"/api/children/{child_id}/weekly").status_code == 403
-    assert kid.get("/api/me/checkin").json()["streak"] == 1
+    week = kid.get("/api/me/week").json()
+    assert week["days"] == 1 and week["today_done"] and week["badges"] == [] and week["next_badge"] == 3
+    assert parent.get(f"/api/children/{child_id}/week").json()["came"] == week["came"]
+    assert "streak" not in pending["week"] and "makeup_left_this_month" not in pending["week"]
+    # 补签和连续天数的接口已下线
+    assert kid.get("/api/me/checkin").status_code == 404
+    assert parent.get(f"/api/children/{child_id}/checkin").status_code == 404
 
 
 def test_level_source_follows_who_set_the_level(parent_client):

@@ -5,7 +5,8 @@ from vocakin.app import create_app
 from vocakin.config import Settings
 
 PARENT = ("mom", "parent-pass")
-CHILD = {"nickname": "Kiki", "grade": "4", "username": "kiki", "password": "kiki-pass"}
+# 测试走真实时钟，深夜跑测试时默认的深夜时段会拦下开聊；深夜时段的测试自己打开并注入时钟
+CHILD = {"nickname": "Kiki", "grade": "4", "username": "kiki", "password": "kiki-pass", "quiet_on": False}
 
 
 @pytest.fixture
