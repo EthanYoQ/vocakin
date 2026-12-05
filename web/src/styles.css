@@ -641,7 +641,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   line-height: 0.95; letter-spacing: -0.04em;
 }
 .login-sub { position: absolute; left: 24px; top: 184px; margin: 0; font-size: 15px; font-weight: 700; }
-.login-friends { position: absolute; left: 0; right: 0; bottom: -4px; height: 236px; }
+/* z-index 1 自成一层：里面谁挡谁只在四只之间比，整体永远在白色表单下面 */
+.login-friends { position: absolute; z-index: 1; left: 0; right: 0; bottom: -4px; height: 236px; }
 .login-friend { position: absolute; bottom: 0; display: block; pointer-events: none; user-select: none; }
 /* 合影站位：四只并排，BengBeng 和春卷在中间、BengBeng 稍大站最前，黑豆、灰灰在两边露半个身子。按舞台宽度的百分比摆，各种屏幕比例一致 */
 .login-heidou { left: -7%; width: 36%; bottom: -6px; z-index: 1; }
