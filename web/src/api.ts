@@ -35,6 +35,19 @@ export interface PersonaView {
   suitable_levels: Level[];
 }
 
+export interface VoiceOption {
+  id: string;
+  /** 给家长看的中文简短描述 */
+  label: string;
+}
+
+/** 家长页「伙伴声音」：孩子当前线路可选的音色和每个伙伴正在用的音色 */
+export interface VoicesView {
+  provider: Provider;
+  options: VoiceOption[];
+  companions: { persona_id: string; name: string; default_voice: string; voice: string }[];
+}
+
 export type TopicKind = "hook" | "persona" | "general";
 
 /** 今日话题卡。开场说明不下发，开聊时只带 id */

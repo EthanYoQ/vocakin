@@ -1,6 +1,7 @@
 import { KeyRound, PlugZap, Save, UserPlus } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type ChildView, errorText, LEVELS, type Level, type Provider, type TurnMode } from "../api";
+import { CompanionVoices } from "./CompanionVoices";
 import { ChildReport } from "./ParentReport";
 
 // 首版只上 OpenAI：Gemini 孩子没有会后记忆，分析也没实测
@@ -253,6 +254,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
         </button>
       </div>
       {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+      <CompanionVoices childId={child.id} nickname={child.nickname} provider={child.provider} />
       <ChildReport childId={child.id} />
     </section>
   );
