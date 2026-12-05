@@ -65,7 +65,22 @@ def goal_directive(goal: Goal, catalog: Mapping[SkillId, MicroSkill]) -> str:
                     "mention the goal.")
 
 
+EASY_QUESTION = (' Make your question a this-or-that question with two choices, like "Cats or dogs?", '
+                 "so one word is enough to answer.]")
+CONCRETE_QUESTION = " Make your question concrete and easy to answer. Ask open questions only after the child answers.]"
+_EASY_LEVELS = frozenset({"L1", "L2"})
+
+
 def opening_message(brief: SessionBrief, child: Child) -> str:
+    """开场说明。新手阶段孩子最容易在开场愣住：L1、L2 和定级前一律先问二选一，一个词就能答。"""
+    message = _opening(brief, child)
+    if brief.resume:
+        return message
+    easy = brief.placement or brief.first_meeting or child.level in _EASY_LEVELS
+    return message.removesuffix("]") + (EASY_QUESTION if easy else CONCRETE_QUESTION)
+
+
+def _opening(brief: SessionBrief, child: Child) -> str:
     if brief.resume:
         return OPENING_RESUME
     if child.call_name is None:

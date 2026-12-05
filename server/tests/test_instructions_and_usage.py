@@ -3,7 +3,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from vocakin.instructions import HEARD_HEADER, NO_MEMORIES, OPENING_PLACEMENT, build_instructions, opening_message
+from vocakin.instructions import (
+    HEARD_HEADER, NO_MEMORIES, OPENING_PLACEMENT, OPENING_RESUME, build_instructions, opening_message,
+)
 from vocakin.learning.progress import load_micro_skills
 from vocakin.models import Child, PlacementGoal, Session, SessionBrief, SkillGoal
 from vocakin.personas import personas
@@ -68,8 +70,20 @@ def test_opening_asks_for_a_name_until_the_child_has_given_one():
     assert "call them Kiki" in ask and "say your name" not in ask
     assert "say your name" in opening_message(brief(first_meeting=True), make_child())
     assert "How was the show?" in opening_message(brief(hook="How was the show?"), make_child(call_name="Tommy"))
-    assert opening_message(brief(first_meeting=True), make_child(call_name="Tommy")) == OPENING_PLACEMENT
+    assert opening_message(brief(first_meeting=True), make_child(call_name="Tommy")).startswith(OPENING_PLACEMENT[:-1])
     assert "Do not greet again" in opening_message(brief(resume=[("child", "Hi")]), make_child())
+
+
+@pytest.mark.parametrize(("level", "first_meeting", "easy"), [
+    ("L1", False, True), ("L2", False, True), ("L4", True, True), ("L4", False, False),
+])
+def test_beginners_open_with_a_this_or_that_question(level, first_meeting, easy):
+    text = opening_message(brief(first_meeting=first_meeting), make_child(call_name="Tommy", level=level))
+    assert ("this-or-that" in text) is easy and text.endswith("]") and text.count("]") == 1
+
+
+def test_resume_opening_stays_short():
+    assert opening_message(brief(resume=[("child", "Hi")]), make_child(level="L1")) == OPENING_RESUME
 
 
 def test_build_instructions_rejects_unknown_placeholder():

@@ -27,6 +27,8 @@ Give the smallest help first, and only go one step further if it is not enough:
 3. Give the start of the sentence and let the child finish it.
 4. Say the whole sentence, let the child repeat it once, then keep chatting.
 
+If the child says they do not know what to say or did not understand your question, ask again as a this-or-that question with two choices, like "Pizza or noodles?". Once they answer easily, go back to normal questions.
+
 # Mistakes
 
 - If you cannot understand, ask right away: "Did you mean ...?"
