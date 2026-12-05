@@ -1,5 +1,7 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
+import time
+from collections import deque
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
@@ -70,11 +72,21 @@ class LoginBody(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+# 孩子密码由家长设，发起人要用 4 位数字方便孩子记；家长密码仍至少 6 位
+CHILD_PASSWORD_MIN = 4
+PARENT_PASSWORD_MIN = 6
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=PARENT_PASSWORD_MIN, max_length=256)
+
+
 class ChildCreate(BaseModel):
     nickname: str = Field(min_length=1, max_length=32)
     grade: str = Field(min_length=1, max_length=16)
     username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=6, max_length=256)
+    password: str = Field(min_length=CHILD_PASSWORD_MIN, max_length=256)
     level: Level | None = None  # 不填就在第一次聊天时定级
     daily_minutes_limit: int = Field(default=config.DEFAULT_DAILY_MINUTES, ge=1, le=240)
     turn_mode: TurnMode = "natural"
@@ -88,7 +100,7 @@ class ChildUpdate(BaseModel):
     nickname: str | None = Field(default=None, min_length=1, max_length=32)
     grade: str | None = Field(default=None, min_length=1, max_length=16)
     username: str | None = Field(default=None, min_length=3, max_length=64)
-    password: str | None = Field(default=None, min_length=6, max_length=256)
+    password: str | None = Field(default=None, min_length=CHILD_PASSWORD_MIN, max_length=256)
     level: Level | None = None
     daily_minutes_limit: int | None = Field(default=None, ge=1, le=240)
     turn_mode: TurnMode | None = None
@@ -263,13 +275,26 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     # 登录
 
+    # 孩子密码只有 4 位数字，一万种组合，不限次数几分钟就能试出来。按账号名记最近的失败时刻，
+    # 窗口内错满次数就先拒绝，不再验密码。单进程部署，放内存里就够
+    failures: dict[str, deque[float]] = {}
+
     @app.post("/api/login")
     def login(body: LoginBody, response: Response) -> dict:
+        key = body.username.strip().lower()
+        recent = failures.setdefault(key, deque())
+        now = time.monotonic()
+        while recent and now - recent[0] > config.LOGIN_LOCK_SECONDS:
+            recent.popleft()
+        if len(recent) >= config.LOGIN_MAX_FAILURES:
+            raise HTTPException(429, f"密码试错太多次了，请 {config.LOGIN_LOCK_SECONDS // 60} 分钟后再试")
         parent = db.get_parent_by_username(body.username)
         child = None if parent else db.get_child_by_username(body.username)
         user = parent or child
         if not user or not verify_password(user.password_hash, body.password):
+            recent.append(now)
             raise HTTPException(401, "用户名或密码不对")
+        failures.pop(key, None)
         role: Role = "parent" if parent else "child"
         token = new_session_token()
         ttl = timedelta(days=config.SESSION_TTL_DAYS)
@@ -300,6 +325,13 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         if not child:
             raise HTTPException(401, "请先登录")
         return {"role": "child", "child": child_view(child)}
+
+    @app.post("/api/me/password")
+    def change_my_password(body: PasswordChange, parent: Annotated[Parent, Depends(require_parent)]) -> dict:
+        if not verify_password(parent.password_hash, body.current_password):
+            raise HTTPException(400, "当前密码不对")
+        db.set_parent_password(parent.id, hash_password(body.new_password))
+        return {"ok": True}
 
     # 家长
 

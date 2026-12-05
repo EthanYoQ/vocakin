@@ -278,6 +278,9 @@ class Database:
         )
         return Parent(id=cur.lastrowid, username=username, password_hash=password_hash)
 
+    def set_parent_password(self, parent_id: int, password_hash: str) -> None:
+        self._conn.execute("UPDATE parents SET password_hash = ? WHERE id = ?", (password_hash, parent_id))
+
     def get_parent(self, parent_id: int) -> Parent | None:
         row = _one(self._conn, "SELECT * FROM parents WHERE id = ?", (parent_id,))
         return _row_to(Parent, row) if row else None

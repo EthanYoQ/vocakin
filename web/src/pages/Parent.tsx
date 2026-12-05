@@ -1,4 +1,4 @@
-import { KeyRound, PlugZap, Save, UserPlus } from "lucide-react";
+import { KeyRound, LockKeyhole, PlugZap, Save, UserPlus } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type ChildView, errorText, LEVELS, type Level, type Provider, type TurnMode } from "../api";
 import { CompanionVoices } from "./CompanionVoices";
@@ -33,6 +33,7 @@ export function ParentPage() {
         <ChildCard key={c.id} child={c} onSaved={replace} />
       ))}
       <NewChildForm onCreated={(c) => setChildren((cs) => [...cs, c])} />
+      <ChangeMyPassword />
     </main>
   );
 }
@@ -75,8 +76,8 @@ function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
           <input {...field("username")} />
         </label>
         <label>
-          登录密码（至少 6 位）
-          <input type="password" {...field("password")} />
+          登录密码（至少 4 位）
+          <input type="password" {...field("password")} placeholder="可以用 4 位数字" />
         </label>
         <label>
           英语等级
@@ -170,7 +171,13 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
         </label>
         <label>
           新密码（不改就留空）
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            placeholder="至少 4 位"
+          />
         </label>
         <label>
           每日时长上限（分钟）
@@ -257,5 +264,58 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
       <CompanionVoices childId={child.id} nickname={child.nickname} provider={child.provider} />
       <ChildReport childId={child.id} />
     </section>
+  );
+}
+
+function ChangeMyPassword() {
+  const empty = { current: "", next: "", again: "" };
+  const [form, setForm] = useState(empty);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setStatus(null);
+    if (form.next.length < 6) return setStatus({ ok: false, text: "新密码至少 6 位" });
+    if (form.next !== form.again) return setStatus({ ok: false, text: "两次输入的新密码不一样" });
+    try {
+      await api("/api/me/password", { body: { current_password: form.current, new_password: form.next } });
+      setForm(empty);
+      setStatus({ ok: true, text: "密码已修改，下次登录请用新密码" });
+    } catch (err) {
+      setStatus({ ok: false, text: errorText(err) });
+    }
+  };
+
+  const field = (key: keyof typeof empty, autoComplete: string) => ({
+    type: "password",
+    value: form[key],
+    autoComplete,
+    onChange: (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value }),
+  });
+
+  return (
+    <form className="card stack" onSubmit={submit}>
+      <h2>修改我的密码</h2>
+      <div className="grid">
+        <label>
+          当前密码
+          <input {...field("current", "current-password")} />
+        </label>
+        <label>
+          新密码（至少 6 位）
+          <input {...field("next", "new-password")} />
+        </label>
+        <label>
+          再输一次新密码
+          <input {...field("again", "new-password")} />
+        </label>
+      </div>
+      {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+      <div className="row">
+        <button type="submit" disabled={!form.current || !form.next || !form.again}>
+          <LockKeyhole size={18} /> 修改密码
+        </button>
+      </div>
+    </form>
   );
 }
