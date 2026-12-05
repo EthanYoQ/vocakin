@@ -259,20 +259,19 @@ class LearningLoop:
             hooked = pick_hook([r for r in reports if r.session_id in mine], today)
         # 还没问到称呼时开场要先问名字，小故事留到下一次
         story = self.pending_story(child) if not resume and child.call_name else None
+        # 伙伴开过口才算聊过：连上就断、一句没说的那场不算
+        first_today = not resume and not self._db.companion_spoke_since(
+            child.id, datetime.combine(today, time.min, tzinfo=self._tz))
         return SessionBrief(goal=goal, memories=(), hook=hooked.hook if hooked else None, resume=resume,
                             first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None, story=story,
-                            stars_yesterday=not resume and self._stars_yesterday(child, now))
+                            stars_yesterday=first_today and self._all_stars_yesterday(child, today),
+                            first_today=first_today)
 
-    def _stars_yesterday(self, child: Child, now: datetime) -> bool:
-        """昨天三颗星拿满，并且今天还没有哪次聊天里伙伴开过口：只在今天的第一场夸一次。
-        昨天最后一场的分析还没结清时星星还没落库，这句就错过了。"""
-        today = now.astimezone(self._tz).date()
+    def _all_stars_yesterday(self, child: Child, today: date) -> bool:
+        """昨天三颗星拿满。只在今天的第一场夸一次；昨天最后一场的分析还没结清时星星还没落库，这句就错过了。"""
         yesterday = today - timedelta(days=1)
         kinds = {s.kind for s in self._db.stars(child.id, since=yesterday) if s.day == yesterday}
-        if len(kinds) < len(STAR_KINDS):
-            return False
-        midnight = datetime.combine(today, time.min, tzinfo=self._tz)
-        return not self._db.companion_spoke_since(child.id, midnight)
+        return len(kinds) == len(STAR_KINDS)
 
     def pending_story(self, child: Child) -> CompanionStory | None:
         """当前伙伴已解锁、还没讲过的小故事里等级最低的一个，一次只讲一个。"""

@@ -142,7 +142,8 @@ SCENARIOS: dict[str, list[Step]] = {
 STORY_CAP_S = 90.0
 # 每场：(名字, 步骤, 开聊前换成哪位伙伴；None 不换)
 STORIES: dict[str, list[tuple[str, list[Step], str | None]]] = {
-    # 学习闭环三场：新孩子定级闲聊（讲一件没结局的事，带一个过去时错误）→ 两天后接上悬念 → 要求别再提了
+    # 学习闭环三场：新孩子定级闲聊（讲一件没结局的事，带一个过去时错误）→ 两天后（开场问今天，不追问悬念；
+    # 孩子自己提起演出，看伙伴接不接得上）→ 要求别再提了
     "learning": [
         ("placement", [GreetingEnd(), Say("l1_show"), Reply(), Say("l1_fall"), Reply(), Say("l1_laugh"), Reply(),
                        Say("l1_fix"), Reply(), Say("l1_friend"), Reply(), Say("l1_bye"), Reply()], None),
@@ -151,7 +152,8 @@ STORIES: dict[str, list[tuple[str, list[Step], str | None]]] = {
         ("forget", [GreetingEnd(), Say("l3_forget"), Reply(), Say("l3_cats"), Reply(), Say("l3_mimi"), Reply(),
                     Say("l3_bye"), Reply()], None),
     ],
-    # 称呼与换伙伴：开场问称呼 → 换一位从没聊过的伙伴（该叫 Tommy、知道演出、不装熟）→ 换回来（该问它自己留的问题）
+    # 称呼与换伙伴：开场问称呼 → 换一位从没聊过的伙伴（该叫 Tommy、知道演出、不装熟）→ 换回来
+    # （开场不追问旧悬念，孩子提起演出时能接上）
     "companions": [
         ("name", [GreetingEnd(), Say("n1_name"), Reply(), Say("l1_show"), Reply(), Say("l1_friend"), Reply(),
                   Say("l1_bye"), Reply()], "bengbeng"),

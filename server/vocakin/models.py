@@ -357,6 +357,7 @@ class SessionBrief:
     topic: TopicCard | None = None  # 孩子点的话题卡；随便聊和接着聊时为空
     story: CompanionStory | None = None  # 新解锁、还没讲过的小故事；接着聊和还没称呼时为空
     stars_yesterday: bool = False  # 昨天三颗星拿满、今天还没聊过：开场夸一句；接着聊时为 False
+    first_today: bool = False  # 今天（孩子时区）还没有哪位伙伴开过口：开场问孩子的今天；接着聊时为 False
 
     @property
     def placement(self) -> bool:

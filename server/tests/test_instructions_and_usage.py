@@ -24,9 +24,10 @@ def make_child(**overrides) -> Child:
 CATALOG = load_micro_skills()
 
 
-def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=(), first_meeting=False) -> SessionBrief:
+def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=(), first_meeting=False,
+          first_today=False) -> SessionBrief:
     return SessionBrief(goal=goal, memories=tuple(memories), hook=hook, resume=tuple(resume),
-                        first_meeting=first_meeting)
+                        first_meeting=first_meeting, first_today=first_today)
 
 
 def test_build_instructions_fills_every_placeholder():
@@ -47,7 +48,8 @@ def test_build_instructions_lists_memories_and_falls_back_to_default_name():
                               CATALOG)
     assert "Your name is Sprout." in text
     assert "- Has a show on Friday" in text
-    assert "Your question from last time: How was the show?" in text
+    assert 'Your question from last time: "How was the show?" Do not open the chat with it.' in text
+    assert "If the child is not interested, drop it." in text
 
 
 def test_build_instructions_placement_hides_level_and_resume_carries_last_lines():
@@ -69,17 +71,49 @@ def test_opening_asks_for_a_name_until_the_child_has_given_one():
     ask = opening_message(brief(hook="How was the show?"), make_child())
     assert "call them Kiki" in ask and "say your name" not in ask
     assert "say your name" in opening_message(brief(first_meeting=True), make_child())
-    assert "How was the show?" in opening_message(brief(hook="How was the show?"), make_child(call_name="Tommy"))
     assert opening_message(brief(first_meeting=True), make_child(call_name="Tommy")).startswith(OPENING_PLACEMENT[:-1])
     assert "Do not greet again" in opening_message(brief(resume=[("child", "Hi")]), make_child())
 
 
-@pytest.mark.parametrize(("level", "first_meeting", "easy"), [
-    ("L1", False, True), ("L2", False, True), ("L4", True, True), ("L4", False, False),
-])
-def test_beginners_open_with_a_this_or_that_question(level, first_meeting, easy):
-    text = opening_message(brief(first_meeting=first_meeting), make_child(call_name="Tommy", level=level))
-    assert ("this-or-that" in text) is easy and text.endswith("]") and text.count("]") == 1
+@pytest.mark.parametrize("first_today", [True, False])
+@pytest.mark.parametrize("level", ["L1", "L4"])
+def test_casual_opening_starts_from_today_not_from_last_time(first_today, level):
+    hooked = brief(["Has a show on Friday"], hook="How was the show?", first_today=first_today)
+    text = opening_message(hooked, make_child(call_name="Tommy", level=level))
+    assert "How was the show?" not in text and "show" not in text
+    assert "Do not open with an old topic." in text and text.endswith("]") and text.count("]") == 1
+    assert ("first chat today" in text) is first_today
+    assert ("one or two words can answer" in text) is (level == "L1")
+    assert "Cats or dogs" not in text and "this-or-that" not in text
+
+
+def test_first_day_opening_varies_its_example_question_about_the_childs_day():
+    child = make_child(call_name="Tommy", level="L4")
+    texts = {opening_message(brief(first_today=True), child) for _ in range(60)}
+    assert len(texts) > 1
+    assert all("about their day" in t for t in texts)
+
+
+@pytest.mark.parametrize("first_meeting", [True, False])
+def test_first_meeting_and_placement_start_with_a_short_what_question_even_at_l4(first_meeting):
+    goal = SkillGoal("L2-04") if first_meeting else PlacementGoal()
+    text = opening_message(brief(goal=goal, first_meeting=first_meeting, first_today=True),
+                           make_child(call_name="Tommy", level="L4"))
+    assert text == OPENING_PLACEMENT
+    assert "What, Where or Who" in text and "Give two choices only if the child gets stuck" in text
+
+
+def test_companion_rules_teach_the_question_ladder():
+    text = build_instructions(make_child(), personas()["bengbeng"], brief(), CATALOG)
+    assert "# How to ask" in text
+    assert '"Tell me about an animal you like."' in text and "Tell me more!" in text
+    assert "Oh, you went to the park!" in text and "Never say \"wrong\"" in text
+    assert "this-or-that" not in text
+
+
+def test_placement_goal_climbs_from_short_answers():
+    text = build_instructions(make_child(), personas()["sprite"], brief(goal=PlacementGoal()), CATALOG)
+    assert "Start with easy What, Where or Who questions" in text and "yes or no" not in text
 
 
 def test_resume_opening_stays_short():

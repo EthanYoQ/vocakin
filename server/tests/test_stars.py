@@ -193,7 +193,7 @@ def test_new_story_opens_the_next_chat_once(env):
     lv2 = personas()["bengbeng"].stories[0]
     assert brief.story == lv2
     opening = opening_message(brief, child)
-    assert lv2.en in opening and "this-or-that" not in opening
+    assert lv2.en in opening and "card's question" not in opening
     # 点了话题卡：先讲小故事，再转到卡的话题
     with_card = replace(brief, topic=find_topic(child, brief, "general.snack"))
     both = opening_message(with_card, child)

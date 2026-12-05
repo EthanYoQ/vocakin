@@ -118,7 +118,8 @@ def test_topic_card_opener_drives_the_opening_and_keeps_the_question_rule(level,
     b = topic_brief()
     text = opening_message(b, make_child(call_name="Tommy", level=level))
     assert b.topic.opener in text
-    assert ("this-or-that" in text) is easy and text.endswith("]") and text.count("]") == 1
+    assert ("only a warm-up" in text) is easy and ("in an open way" in text) is not easy
+    assert text.endswith("]") and text.count("]") == 1
 
 
 def test_asking_the_name_and_resuming_still_come_before_the_topic():
@@ -250,3 +251,10 @@ def test_ws_topic_reaches_the_opening(app, ready_kid, monkeypatch):
     with ready_kid, ready_kid.websocket_connect("/api/ws?topic=meet", headers=SAME_ORIGIN) as ws:
         ws.close()
     assert topics().meet.opener in plans[0].opening
+
+
+def test_tapped_hook_card_opens_with_the_hook_without_a_conflicting_today_line():
+    b = topic_brief("hook", hook="How was the show?", hook_zh="演出怎么样了")
+    assert "How was the show?" in opening_message(b, make_child(call_name="Tommy"))
+    instructions = build_instructions(make_child(), personas()["bengbeng"], b, CATALOG)
+    assert "How was the show?" in instructions and "Do not open the chat with it" not in instructions

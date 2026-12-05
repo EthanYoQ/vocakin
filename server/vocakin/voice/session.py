@@ -79,7 +79,7 @@ class SessionPlan:
     turn_mode: TurnMode
     remaining_seconds: int
     goal: Goal
-    opening: str  # 开场时追加给模型的那条说明：接上次的悬念、接着聊，或普通问候
+    opening: str  # 开场时追加给模型的那条说明：接着聊、问称呼、小故事、话题卡或随便聊的问候
     story_level: int | None = None  # 开场讲的小故事；记在会话行上，伙伴开过口才算讲过
 
 

@@ -1,7 +1,7 @@
 {
   "meet": {
     "id": "meet", "icon": "hand", "title_zh": "认识一下", "title_en": "Nice to meet you!",
-    "opener": "This is your first chat. Say your name, then get to know the child with two or three easy this-or-that questions, one at a time, like \"Cats or dogs?\"",
+    "opener": "This is your first chat. Say your name, then get to know the child with two or three easy What, Where or Who questions, one at a time, like \"What animal do you like?\"",
     "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]
   },
   "hook": {"icon": "history", "title_zh": "接着上次聊", "title_en": "Remember last time?"},

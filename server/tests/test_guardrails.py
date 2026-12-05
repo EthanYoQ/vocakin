@@ -233,7 +233,8 @@ def test_no_praise_when_the_chat_resumes_after_a_drop(env):
     assert brief.resume and not brief.stars_yesterday
 
 
-def test_praise_is_added_in_front_of_every_opening_but_resume(env):
+def test_praise_is_added_in_front_of_every_opening_but_resume(env, monkeypatch):
+    monkeypatch.setattr("vocakin.instructions.random.choice", lambda seq: seq[0])  # 两次开场要逐字比较
     db, _, cid = env
     unlock(db, cid, "bengbeng", 1)
     child = db.get_child(cid)
@@ -244,7 +245,6 @@ def test_praise_is_added_in_front_of_every_opening_but_resume(env):
         "问称呼": (plain, child),
         "小故事": (story, named),
         "话题卡": (replace(plain, topic=find_topic(named, plain, "general.snack")), named),
-        "悬念": (replace(plain, hook="Did you find your cat?"), named),
         "普通": (plain, named),
     }
     for name, (brief, who) in variants.items():
@@ -275,3 +275,34 @@ def test_old_default_quiet_start_moves_to_midnight_once(tmp_path):
     again._conn.execute("UPDATE children SET quiet_start = '22:00'")
     again.close()
     assert Database(path).get_child(1).quiet_start == "22:00"
+
+
+def test_first_today_until_some_companion_speaks_in_the_childs_day(env):
+    db, _, cid = env
+    clock = Clock()
+    clock.now = datetime(2026, 12, 5, 15, 40, tzinfo=UTC)  # 上海 23:40
+    loop = make_loop(env, Model(), clock=clock)
+    child = db.get_child(cid)
+    assert loop.outline(child).first_today
+    # 连上就断、伙伴没开口，不算今天聊过
+    s = db.start_session(cid, clock.now, "bengbeng")
+    db.end_session(s.id, clock.now + timedelta(seconds=5), 0)
+    assert loop.outline(child).first_today
+    session(db, cid, [("companion", "Hi Mia!")], at=clock.now, persona="sprite")
+    clock.now += timedelta(minutes=8)  # 上海 23:48，另一位伙伴今天说过话了
+    later = loop.outline(child)
+    assert not later.resume and not later.first_today
+    clock.now += timedelta(minutes=20)  # 上海 00:08，过了孩子时区的零点
+    assert loop.outline(child).first_today
+
+
+def test_resume_is_never_first_today(env):
+    db, _, cid = env
+    clock = Clock()
+    clock.now = START + timedelta(days=1)
+    s = db.start_session(cid, clock.now - timedelta(minutes=3), "bengbeng")
+    db.set_session_goal(s.id, SkillGoal("L2-04"))
+    db.add_transcript_line(s.id, "child", "Hello there.", clock.now - timedelta(minutes=2))
+    db.end_session(s.id, clock.now - timedelta(minutes=2), 0)
+    brief = make_loop(env, Model(), clock=clock).outline(db.get_child(cid))
+    assert brief.resume and not brief.first_today
