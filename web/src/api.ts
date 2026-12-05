@@ -20,6 +20,8 @@ export interface ChildView {
   api_key_last4: string | null;
   daily_minutes_limit: number;
   turn_mode: TurnMode;
+  /** 孩子想让伙伴怎么叫自己；还没说过就是 null，伙伴先用昵称并在开场问一句 */
+  call_name: string | null;
 }
 
 export interface PersonaView {

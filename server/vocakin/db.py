@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS pending_memory_ops (
     retry_at   TEXT,
     PRIMARY KEY (session_id, seq)
 );
+CREATE TABLE IF NOT EXISTS companion_names (
+    child_id   INTEGER NOT NULL REFERENCES children(id),
+    persona_id TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    PRIMARY KEY (child_id, persona_id)
+);
 CREATE TABLE IF NOT EXISTS fun_card_keeps (
     session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
     child_id   INTEGER NOT NULL,
@@ -117,6 +123,8 @@ MIGRATIONS = (
     ("children", "level_source", "TEXT NOT NULL DEFAULT 'default'"),
     ("sessions", "goal", "TEXT"),
     ("sessions", "child_turns", "INTEGER NOT NULL DEFAULT 0"),
+    ("sessions", "persona_id", "TEXT"),
+    ("children", "call_name", "TEXT"),
 )
 REPORT_SCHEMA_VERSION = 1
 OP_ORDER = {"delete": 0, "update": 1, "add": 2}
@@ -296,12 +304,31 @@ class Database:
 
     # 练习会话与转写
 
-    def start_session(self, child_id: int, started_at: datetime) -> Session:
+    def start_session(self, child_id: int, started_at: datetime, persona_id: str | None = None) -> Session:
         cur = self._conn.execute(
-            "INSERT INTO sessions (child_id, started_at) VALUES (?, ?)", (child_id, _ts(started_at))
+            "INSERT INTO sessions (child_id, started_at, persona_id) VALUES (?, ?, ?)",
+            (child_id, _ts(started_at), persona_id),
         )
         return Session(id=cur.lastrowid, child_id=child_id, started_at=started_at.astimezone(UTC),
-                       ended_at=None, child_speaking_ms=0)
+                       ended_at=None, child_speaking_ms=0, persona_id=persona_id)
+
+    def companion_names(self, child_id: int) -> dict[str, str]:
+        """孩子给每位伙伴起的名字。来回换伙伴时用它找回原来的名字。"""
+        rows = self._conn.execute("SELECT persona_id, name FROM companion_names WHERE child_id = ?", (child_id,))
+        return {r["persona_id"]: r["name"] for r in rows}
+
+    def choose_persona(self, child_id: int, persona_id: str, name: str) -> Child:
+        with self._tx() as conn:
+            conn.execute(
+                """INSERT INTO companion_names (child_id, persona_id, name) VALUES (?, ?, ?)
+                   ON CONFLICT (child_id, persona_id) DO UPDATE SET name = excluded.name""",
+                (child_id, persona_id, name),
+            )
+            conn.execute("UPDATE children SET persona_id = ?, persona_name = ? WHERE id = ?",
+                         (persona_id, name, child_id))
+        child = self.get_child(child_id)
+        assert child is not None
+        return child
 
     def set_session_goal(self, session_id: int, goal: Goal | None) -> None:
         """微目标写在会话行上，是分析和"连续 3 次没机会"规则的唯一来源。"""
@@ -530,7 +557,7 @@ _UNSETTLED = "s.ended_at IS NOT NULL AND (a.session_id IS NULL OR a.status = 're
 def _session(r: sqlite3.Row) -> Session:
     return Session(id=r["id"], child_id=r["child_id"], started_at=_dt(r["started_at"]),
                    ended_at=_dt(r["ended_at"]), child_speaking_ms=r["child_speaking_ms"],
-                   child_turns=r["child_turns"], goal=_goal_from_json(r["goal"]))
+                   child_turns=r["child_turns"], goal=_goal_from_json(r["goal"]), persona_id=r["persona_id"])
 
 
 # 存储编码只在这里

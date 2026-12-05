@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from vocakin.instructions import NO_MEMORIES, build_instructions
+from vocakin.instructions import HEARD_HEADER, NO_MEMORIES, OPENING_PLACEMENT, build_instructions, opening_message
 from vocakin.learning.progress import load_micro_skills
 from vocakin.models import Child, PlacementGoal, Session, SessionBrief, SkillGoal
 from vocakin.personas import personas
@@ -22,8 +22,9 @@ def make_child(**overrides) -> Child:
 CATALOG = load_micro_skills()
 
 
-def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=()) -> SessionBrief:
-    return SessionBrief(goal=goal, memories=tuple(memories), hook=hook, resume=tuple(resume))
+def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=(), first_meeting=False) -> SessionBrief:
+    return SessionBrief(goal=goal, memories=tuple(memories), hook=hook, resume=tuple(resume),
+                        first_meeting=first_meeting)
 
 
 def test_build_instructions_fills_every_placeholder():
@@ -53,6 +54,22 @@ def test_build_instructions_placement_hides_level_and_resume_carries_last_lines(
                               CATALOG)
     assert "level is not known yet" in text and "Never say this is a test" in text
     assert "Child: We have a show\nYou: Cool!" in text and "Do not greet again" in text
+
+
+def test_companion_uses_the_name_the_child_chose_and_hears_about_strangers_from_friends():
+    text = build_instructions(make_child(call_name="Tommy"), personas()["sprite"],
+                              brief(["Has a show on Friday"], first_meeting=True), CATALOG)
+    assert "Call the child Tommy." in text and "Kiki" not in text
+    assert f"{HEARD_HEADER}\n- Has a show on Friday" in text
+
+
+def test_opening_asks_for_a_name_until_the_child_has_given_one():
+    ask = opening_message(brief(hook="How was the show?"), make_child())
+    assert "call them Kiki" in ask and "say your name" not in ask
+    assert "say your name" in opening_message(brief(first_meeting=True), make_child())
+    assert "How was the show?" in opening_message(brief(hook="How was the show?"), make_child(call_name="Tommy"))
+    assert opening_message(brief(first_meeting=True), make_child(call_name="Tommy")) == OPENING_PLACEMENT
+    assert "Do not greet again" in opening_message(brief(resume=[("child", "Hi")]), make_child())
 
 
 def test_build_instructions_rejects_unknown_placeholder():

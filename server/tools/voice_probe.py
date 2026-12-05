@@ -71,6 +71,9 @@ CLIPS = {
     "l3_cats": "I like cats. My cat is called Mimi.",
     "l3_mimi": "Mimi sleeps on my bed every day.",
     "l3_bye": "Okay, bye bye!",
+    "n1_name": "Call me Tommy, please.",
+    "n2_hi": "Hi! Who are you?",
+    "n2_mushroom": "Do you really live in a mushroom?",
 }
 # 估计伙伴语速的下限（毫秒/字符）。实测有声部分约 50 ms/字符，取 40 留余量：
 # 一行落库文字的字符数乘 40 还超过客户端实际收到的有声时长，就判定多记了没播出的话
@@ -136,15 +139,26 @@ SCENARIOS: dict[str, list[Step]] = {
 }
 
 STORY_CAP_S = 90.0
-# 学习闭环三场：新孩子定级闲聊（讲一件没结局的事，带一个过去时错误）→ 两天后接上悬念 → 要求别再提了
-STORY: list[tuple[str, list[Step]]] = [
-    ("placement", [GreetingEnd(), Say("l1_show"), Reply(), Say("l1_fall"), Reply(), Say("l1_laugh"), Reply(),
-                   Say("l1_fix"), Reply(), Say("l1_friend"), Reply(), Say("l1_bye"), Reply()]),
-    ("next_day", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_park"), Reply(), Say("l2_win"), Reply(),
-                  Say("l2_dog"), Reply(), Say("l2_bye"), Reply()]),
-    ("forget", [GreetingEnd(), Say("l3_forget"), Reply(), Say("l3_cats"), Reply(), Say("l3_mimi"), Reply(),
-                Say("l3_bye"), Reply()]),
-]
+# 每场：(名字, 步骤, 开聊前换成哪位伙伴；None 不换)
+STORIES: dict[str, list[tuple[str, list[Step], str | None]]] = {
+    # 学习闭环三场：新孩子定级闲聊（讲一件没结局的事，带一个过去时错误）→ 两天后接上悬念 → 要求别再提了
+    "learning": [
+        ("placement", [GreetingEnd(), Say("l1_show"), Reply(), Say("l1_fall"), Reply(), Say("l1_laugh"), Reply(),
+                       Say("l1_fix"), Reply(), Say("l1_friend"), Reply(), Say("l1_bye"), Reply()], None),
+        ("next_day", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_park"), Reply(), Say("l2_win"), Reply(),
+                      Say("l2_dog"), Reply(), Say("l2_bye"), Reply()], None),
+        ("forget", [GreetingEnd(), Say("l3_forget"), Reply(), Say("l3_cats"), Reply(), Say("l3_mimi"), Reply(),
+                    Say("l3_bye"), Reply()], None),
+    ],
+    # 称呼与换伙伴：开场问称呼 → 换一位从没聊过的伙伴（该叫 Tommy、知道演出、不装熟）→ 换回来（该问它自己留的问题）
+    "companions": [
+        ("name", [GreetingEnd(), Say("n1_name"), Reply(), Say("l1_show"), Reply(), Say("l1_friend"), Reply(),
+                  Say("l1_bye"), Reply()], "bengbeng"),
+        ("new_friend", [GreetingEnd(), Say("n2_hi"), Reply(), Say("n2_mushroom"), Reply(), Say("l2_bye"), Reply()],
+         "sprite"),
+        ("back", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_bye"), Reply()], "bengbeng"),
+    ],
+}
 
 
 class Clock:
@@ -980,7 +994,9 @@ async def run_story(args, key: str, clips) -> None:
     try:
         await wait_ready(base, proc)
         kid, child_id = await prepare_child(base, key, "openai", "natural", args.persona)
-        for index, (name, steps) in enumerate(STORY):
+        for index, (name, steps, persona) in enumerate(STORIES[args.story]):
+            if persona:
+                ok(await kid.post("/api/me/persona", json={"persona_id": persona}))
             before = last_session_id(db_path, child_id)
             clock = Clock()
             run = await one_session(kid, clips, steps, False, clock, cap=STORY_CAP_S)
@@ -1001,6 +1017,7 @@ async def run_story(args, key: str, clips) -> None:
                 "transcript": [f"{ln['speaker']}: {ln['text']}" for ln in lines],
                 "max_reply_sentences": max(q["reply_sentences"], default=0),
                 "settlement": settled, "level": [me["level"], me["level_source"]],
+                "persona": me["persona_id"], "call_name": me["call_name"],
                 "report": report_of(db_path, session["id"]),
                 "memories_after": memories(data_dir, child_id, key),
             }
@@ -1040,12 +1057,12 @@ async def main() -> None:
                     help="webrtc 走 /api/offer，ws 走 /api/ws（浏览器的备用线路）")
     ap.add_argument("--env-file", type=Path, default=REPO_DIR / ".env", help="读 OPENAI_API_KEY 的 .env 路径")
     ap.add_argument("--provider", choices=["openai", "gemini"], default="openai")
-    ap.add_argument("--persona", default="pip")
+    ap.add_argument("--persona", default="bengbeng")
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--base-url", help="连已在运行的服务端，不自己启动")
     ap.add_argument("--work-dir", type=Path, help="测试数据、录音、结果都放这里，不要用仓库目录")
-    ap.add_argument("--story", choices=["learning"], help="跑学习闭环端到端（三场会话），不和 --scenario 一起用")
+    ap.add_argument("--story", choices=sorted(STORIES), help="跑多场会话的端到端剧本，不和 --scenario 一起用")
     args = ap.parse_args()
     if args.reanalyze:
         reanalyze(args.reanalyze)
@@ -1053,7 +1070,7 @@ async def main() -> None:
     if args.story:
         if not args.work_dir:
             ap.error("需要 --work-dir")
-        key = read_key()
+        key = read_key(args.env_file)
         clips = await ensure_clips(key, args.work_dir.resolve() / "audio")
         await run_story(args, key, clips)
         return

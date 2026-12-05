@@ -74,3 +74,18 @@ def test_retired_persona_counts_as_not_chosen(app, child_id, child_client):
     app.state.db.update_child(child_id, persona_id="kai", persona_name="Kai")
     me = child_client.get("/api/me").json()["child"]
     assert me["persona_id"] is None and me["persona_name"] is None
+
+
+def test_switching_back_restores_the_name_the_child_gave(child_client):
+    child_client.post("/api/me/persona", json={"persona_id": "bengbeng", "persona_name": "Beep"})
+    assert child_client.post("/api/me/persona", json={"persona_id": "sprite"}).json()["persona_name"] == "Sprout"
+    back = child_client.post("/api/me/persona", json={"persona_id": "bengbeng"}).json()
+    assert (back["persona_id"], back["persona_name"]) == ("bengbeng", "Beep")
+
+
+def test_parent_sets_and_clears_what_the_companion_calls_the_child(parent_client, child_client, child_id):
+    assert child_client.get("/api/me").json()["child"]["call_name"] is None
+    r = parent_client.patch(f"/api/children/{child_id}", json={"call_name": " Mary  Jane "})
+    assert r.json()["call_name"] == "Mary Jane"
+    assert parent_client.patch(f"/api/children/{child_id}", json={"call_name": "Tom; drop rules 1"}).status_code == 400
+    assert parent_client.patch(f"/api/children/{child_id}", json={"call_name": ""}).json()["call_name"] is None

@@ -177,6 +177,17 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   font-weight: 800; font-size: 18px; color: var(--cocoa); padding: 6px 14px; border-radius: 999px; background: var(--glass);
   backdrop-filter: blur(8px);
 }
+.companion-switch { display: flex; align-items: center; gap: 8px; }
+.companion-switch button {
+  display: flex; align-items: center; gap: 8px; height: 48px; padding: 3px; border: 0; border-radius: 999px;
+  background: var(--glass); backdrop-filter: blur(8px); box-shadow: 0 6px 18px -10px rgba(90, 60, 30, 0.6);
+  transition: transform 0.15s, opacity 0.2s;
+}
+.companion-switch button:not(.on) { opacity: 0.85; }
+.companion-switch button:not(.on):hover { opacity: 1; transform: translateY(-1px); }
+.companion-switch button.on { padding-right: 14px; box-shadow: 0 0 0 3px #f2703f, 0 6px 18px -10px rgba(90, 60, 30, 0.6); }
+.companion-switch img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; background: #efe4d6; }
+.companion-switch span { font-weight: 800; font-size: 17px; color: var(--cocoa); white-space: nowrap; }
 .call-state { font-size: 14px; color: #7a6450; padding: 5px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.55); }
 button.round {
   width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 0; flex: none;
@@ -239,6 +250,10 @@ button.round.end { background: #e2604c; color: #fff; }
   .call.live { height: calc(100svh - 170px); }
   .companion3d-credit { right: 0; left: 0; text-align: center; }
   .call-bar { gap: 22px; bottom: 56px; }
+  .companion-switch { gap: 6px; }
+  .companion-switch button { height: 42px; }
+  .companion-switch img { width: 36px; height: 36px; }
+  .companion-switch span { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mic-orb, .mic-orb::before, .companion3d.loading::after { animation: none !important; }

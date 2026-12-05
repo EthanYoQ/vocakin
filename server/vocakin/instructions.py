@@ -27,9 +27,14 @@ OPENING_WITH_MEMORIES = ("[The child just joined. Greet them by name in a few wo
 OPENING_PLACEMENT = ("[The child just joined. This is your first chat. Greet them by name and say your name in one "
                      "short sentence, then ask one very easy question.]")
 OPENING_RESUME = "[The connection is back. Do not greet again. In one short sentence, pick up where you left off.]"
+OPENING_ASK_NAME = ("[The child just joined. Greet them{intro}, then ask in one short sentence if you can call them "
+                    "{nickname} or if they like another name.]")
 PLACEMENT_LEVEL = "not known yet (start very simple)"
 
 NO_MEMORIES = "This is a fresh chat. You do not remember anything about the child yet."
+MEMORIES_HEADER = "Things you remember about the child:"
+HEARD_HEADER = ("You have never chatted with the child before, but your friends told you a few things about them. "
+                "Do not pretend you chatted before:")
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
 
@@ -60,9 +65,14 @@ def goal_directive(goal: Goal, catalog: Mapping[SkillId, MicroSkill]) -> str:
                     "mention the goal.")
 
 
-def opening_message(brief: SessionBrief) -> str:
+def opening_message(brief: SessionBrief, child: Child) -> str:
     if brief.resume:
         return OPENING_RESUME
+    if child.call_name is None:
+        intro = " and say your name" if brief.first_meeting else ""
+        return OPENING_ASK_NAME.format(intro=intro, nickname=child.nickname)
+    if brief.first_meeting:
+        return OPENING_PLACEMENT
     if brief.hook:
         return (f"[The child just joined. Greet them by name in a few words, then ask your question from last time: "
                 f'"{brief.hook}"]')
@@ -83,11 +93,13 @@ def build_instructions(
     child: Child, persona: Persona, brief: SessionBrief, catalog: Mapping[SkillId, MicroSkill],
     template: str | None = None,
 ) -> str:
-    """把孩子档案、角色、记忆、悬念、微目标填进伙伴指令模板。发给模型的只有昵称，不带真名。"""
+    """把孩子档案、角色、记忆、悬念、微目标填进伙伴指令模板。
+    称呼用孩子自己说的名字，没说过就用家长填的昵称；两者都不是档案里的真名字段。"""
     if template is None:
         template = COMPANION_PROMPT_PATH.read_text(encoding="utf-8")
+    header = HEARD_HEADER if brief.first_meeting else MEMORIES_HEADER
     memory_text = (
-        "Things you remember about the child:\n" + "\n".join(f"- {m}" for m in brief.memories)
+        header + "\n" + "\n".join(f"- {m}" for m in brief.memories)
         if brief.memories
         else NO_MEMORIES
     )
@@ -98,7 +110,7 @@ def build_instructions(
         {
             "companion_name": child.persona_name or persona.default_name,
             "persona_prompt": persona.persona_prompt,
-            "child_nickname": child.nickname,
+            "child_name": child.name_for_companion,
             "child_grade": child.grade,
             "child_level": PLACEMENT_LEVEL if brief.placement else child.level,
             "memories": memory_text,

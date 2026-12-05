@@ -163,6 +163,8 @@ class LearningLoop:
             result = parse_analysis(raw, inp, session, self._tz)
             ops = result.memory_ops if child.provider == "openai" else ()
             self._db.commit_analysis(result.report, ops, self._clock())
+            if result.call_name:
+                self._db.update_child(child.id, call_name=result.call_name)
             logger.info(f"会话 {session.id} 分析完成：{len(result.report.evidence)} 条证据，{len(ops)} 个记忆操作")
             return True
         except Exception as e:
@@ -208,17 +210,21 @@ class LearningLoop:
             reviews=review_queue(reports), standings=skill_standings(reports),
             recent=self._db.recent_goals(child.id, RECENT_GOALS), today=today,
         )
+        # 关于孩子的记忆所有伙伴共享；"接着聊"和上次留的问题只属于当时那位伙伴
+        ended = [s for s in self._db.sessions(child.id) if s.ended_at is not None]
+        mine = {s.id for s in ended if s.persona_id is not None and s.persona_id == child.persona_id}
+        first_meeting = not mine
         resume: tuple = ()
-        last = self._db.latest_ended_session(child.id)
-        if last and last.goal is not None and now - last.ended_at < RESUME_WINDOW:
+        last = ended[-1] if ended else None
+        if last and last.id in mine and last.goal is not None and now - last.ended_at < RESUME_WINDOW:
             tail = self._db.transcript(last.id)[-RESUME_TAIL_LINES:]
             if tail:
                 goal, resume = last.goal, tuple((ln.speaker, ln.text) for ln in tail)
         if not self._db.child_is_settled(child.id):
-            return SessionBrief(goal=goal, memories=(), hook=None, resume=resume)
-        hook = None if resume else pick_hook(reports, today)
+            return SessionBrief(goal=goal, memories=(), hook=None, resume=resume, first_meeting=first_meeting)
+        hook = None if resume else pick_hook([r for r in reports if r.session_id in mine], today)
         memories = await self._recall(child, reports, hook, goal) if child.provider == "openai" else ()
-        return SessionBrief(goal=goal, memories=memories, hook=hook, resume=resume)
+        return SessionBrief(goal=goal, memories=memories, hook=hook, resume=resume, first_meeting=first_meeting)
 
     async def _recall(self, child: Child, reports: list[SessionReport], hook: str | None, goal: Goal) -> tuple[str, ...]:
         """语义检索：以明日悬念和上次的话题为查询取前 5 条，检索不到或超时就按类型和时间补足。"""

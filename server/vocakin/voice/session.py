@@ -41,6 +41,7 @@ class SessionPlan:
     """开会话前在 HTTP 层准备好的一切，会话内不再读孩子档案。"""
 
     child_id: int
+    persona_id: str
     provider: Provider
     api_key: str
     instructions: str
@@ -152,7 +153,7 @@ async def run_session(transport: BaseTransport, plan: SessionPlan, db: Database,
 
 
 async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database, handle: SessionHandle) -> None:
-    session = db.start_session(plan.child_id, now_utc())
+    session = db.start_session(plan.child_id, now_utc(), plan.persona_id)
     db.set_session_goal(session.id, plan.goal)
     recorder = TranscriptRecorder(
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),

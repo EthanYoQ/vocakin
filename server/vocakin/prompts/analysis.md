@@ -31,6 +31,8 @@ Every `line` must be the number of a **child** line, and every `quote` must be c
   - `update`: when the child corrected a fact in an existing memory (for example "it's next Friday, not this Friday"). Use the memory ref.
   - `delete`: existing memories the child asked to forget, or that are clearly no longer true.
   - Never store safety-related content, real full names, addresses or school names.
+  - Do not store the name the child wants to be called here; use `call_name`. Start memories with "The child", never with the child's name, so they stay right if the child changes it.
+- `call_name`: the name the child wants the companion to call them, only when the child said it in this chat: they answered the companion's question about their name, said something like "call me Tom" or "叫我小雨", or said yes to the name the companion offered (then give that name). A first name or nickname only, never a full name. Null if the child did not say.
 
 # When the child asks to forget something
 

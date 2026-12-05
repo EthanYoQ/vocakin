@@ -1,5 +1,6 @@
 """业务数据类型。所有模块只认这里的类型，数据库行和接口请求在边界处转换成它们。"""
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, get_args
@@ -39,6 +40,26 @@ class Child:
     daily_minutes_limit: int
     turn_mode: TurnMode
     level_source: LevelSource = "default"
+    call_name: str | None = None  # 孩子想让伙伴怎么叫自己；没说过就是 None，先用昵称
+
+    @property
+    def name_for_companion(self) -> str:
+        return self.call_name or self.nickname
+
+
+MAX_CALL_NAME = 32
+MAX_CALL_NAME_WORDS = 3
+# 字母（任何文字）开头，中间可以有空格、连字符、撇号、点：Tom、Mary Jane、O'Neil、小雨
+_CALL_NAME = re.compile(r"[^\W\d_](?:[^\W\d_]|[ '’.\-])*")
+
+
+def clean_call_name(raw: str | None) -> str | None:
+    """称呼来自模型输出或家长输入，最终进系统提示：只收一行、不超长、像名字的文字，否则当作没有。"""
+    name = " ".join((raw or "").split())
+    if (not name or len(name) > MAX_CALL_NAME or len(name.split()) > MAX_CALL_NAME_WORDS
+            or not _CALL_NAME.fullmatch(name)):
+        return None
+    return name
 
 
 @dataclass(frozen=True)
@@ -50,6 +71,7 @@ class Session:
     child_speaking_ms: int
     child_turns: int = 0
     goal: "Goal | None" = None
+    persona_id: str | None = None  # 和哪位伙伴聊的；加这一列之前的旧会话是 None
 
 
 @dataclass(frozen=True)
@@ -214,6 +236,7 @@ MemoryOp = AddMemory | UpdateMemory | DeleteMemory
 class AnalysisResult:
     report: SessionReport
     memory_ops: tuple[MemoryOp, ...]
+    call_name: str | None = None  # 孩子这次说了想被怎么叫
 
 
 @dataclass(frozen=True)
@@ -275,6 +298,7 @@ class SessionBrief:
     memories: tuple[str, ...]
     hook: str | None
     resume: tuple[tuple[Speaker, str], ...]  # 接着聊：上次会话最后几句；空就是正常开场
+    first_meeting: bool = False  # 这位伙伴还没和孩子聊过；记忆是从别的伙伴那里听来的
 
     @property
     def placement(self) -> bool:

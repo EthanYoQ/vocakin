@@ -59,5 +59,5 @@ function ChildHome({ child, onChanged }: { child: ChildView; onChanged: () => vo
       />
     );
   }
-  return <ChatPage child={child} onChangePersona={() => setPicking(true)} />;
+  return <ChatPage child={child} onChangePersona={() => setPicking(true)} onSwitched={onChanged} />;
 }

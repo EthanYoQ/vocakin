@@ -44,6 +44,7 @@ async def sentinel_model(provider, api_key, system, user):
         "highlight": {"line": 2, "quote": f"{SENTINEL} went"},
         "tomorrow_hook": f"{SENTINEL} hook?", "child_questions": [], "placement": None,
         "memory": {"add": [{"text": f"{SENTINEL} new memory", "kind": "interest"}], "update": [], "delete": []},
+        "call_name": None,
     })
 
 

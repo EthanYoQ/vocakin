@@ -17,7 +17,6 @@ import {
   Mic,
   PhoneOff,
   Play,
-  Repeat,
   Turtle,
   X,
 } from "lucide-react";
@@ -25,6 +24,7 @@ import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } 
 import { ApiError, api, type ChildView, errorText } from "../api";
 import { AVATAR_LABELS, avatarReducer, initialAvatar } from "../avatar";
 import { Companion3D } from "../companion/Companion3D";
+import { CompanionSwitcher } from "../companion/CompanionSwitcher";
 import { FunCardsPage, HomeStats, SettlementPage } from "./Settlement";
 import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
 
@@ -54,7 +54,14 @@ async function relayClient(): Promise<PipecatClient> {
 // 换线路就换一个 PipecatClient。switchClient 等 Provider 改为监听新客户端后才返回，免得漏掉开场白的事件
 type SwitchClient = (next: PipecatClient) => Promise<void>;
 
-export function ChatPage({ child, onChangePersona }: { child: ChildView; onChangePersona: () => void }) {
+interface PageProps {
+  child: ChildView;
+  onChangePersona: () => void;
+  /** 在首页换了伙伴，需要重新拉孩子档案 */
+  onSwitched: () => void;
+}
+
+export function ChatPage({ child, onChangePersona, onSwitched }: PageProps) {
   const [client, setClient] = useState(directClient);
   const swapped = useRef<(() => void) | null>(null);
   // 子组件（含 Provider）的 effect 先于这里执行，到这里 Provider 已经订阅了新客户端
@@ -83,14 +90,14 @@ export function ChatPage({ child, onChangePersona }: { child: ChildView; onChang
   );
   return (
     <PipecatClientProvider client={client}>
-      <ChatRoom child={child} onChangePersona={onChangePersona} switchClient={switchClient} />
+      <ChatRoom child={child} onChangePersona={onChangePersona} onSwitched={onSwitched} switchClient={switchClient} />
       <PipecatClientAudio />
     </PipecatClientProvider>
   );
 }
 
-function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switchClient: SwitchClient }) {
-  const { child, onChangePersona, switchClient } = props;
+function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
+  const { child, onChangePersona, onSwitched, switchClient } = props;
   const client = usePipecatClient();
   const [phase, setPhase] = useState<Phase>("ready");
   const [route, setRoute] = useState<Route | null>(null);
@@ -216,7 +223,24 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
           waveKey={waveKey}
         />
         <header className="call-top">
-          <span className="call-name">{name}</span>
+          {phase === "ready" ? (
+            <CompanionSwitcher
+              current={child.persona_id ?? ""}
+              currentName={name}
+              onEdit={onChangePersona}
+              onSwitch={async (personaId) => {
+                try {
+                  await api("/api/me/persona", { body: { persona_id: personaId } });
+                  setWaveKey((k) => k + 1);
+                  onSwitched();
+                } catch (e) {
+                  setError(errorText(e));
+                }
+              }}
+            />
+          ) : (
+            <span className="call-name">{name}</span>
+          )}
           {live && <span className="call-state">{AVATAR_LABELS[avatar.kind]}</span>}
           <span className="spacer" />
           <button
@@ -231,7 +255,7 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
 
         {captionsOn && lastLine && (
           <p className={`call-caption ${lastLine.speaker}`}>
-            <strong>{lastLine.speaker === "child" ? child.nickname : name}</strong>
+            <strong>{lastLine.speaker === "child" ? (child.call_name ?? child.nickname) : name}</strong>
             {lastLine.text}
           </p>
         )}
@@ -300,9 +324,6 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
             <>
               <button className="call-start" onClick={start} disabled={phase === "connecting"}>
                 <Play size={22} /> {phase === "connecting" ? "正在接通" : `和 ${name} 聊天`}
-              </button>
-              <button className="round soft" onClick={onChangePersona} aria-label="换伙伴" title="换伙伴">
-                <Repeat size={20} />
               </button>
             </>
           )}

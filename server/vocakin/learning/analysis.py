@@ -19,6 +19,7 @@ from .. import config
 from ..models import (
     AddMemory,
     AnalysisResult,
+    clean_call_name,
     DeleteMemory,
     EvidenceState,
     FunCard,
@@ -135,6 +136,7 @@ class _WireAnalysis(_Wire):
     child_questions: list[_WireQuote]
     placement: _WirePlacement | None
     memory: _WireMemory
+    call_name: str | None
 
 
 @dataclass(frozen=True)
@@ -352,5 +354,5 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
         fun_card=fun_card, highlight=highlight, hook=hook, placement=placement,
         metrics=session_metrics(session, inp.lines, questions),
     )
-    return AnalysisResult(report=report, memory_ops=tuple(ops))
+    return AnalysisResult(report=report, memory_ops=tuple(ops), call_name=clean_call_name(wire.call_name))
 

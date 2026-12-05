@@ -51,7 +51,7 @@ def wire(**overrides) -> str:
     base = {
         "goal_outcome": None, "skill_evidence": [], "review_checks": [], "new_reviews": [], "drop_reviews": [],
         "fun_card": None, "highlight": None, "tomorrow_hook": None, "child_questions": [], "placement": None,
-        "memory": {"add": [], "update": [], "delete": []},
+        "memory": {"add": [], "update": [], "delete": []}, "call_name": None,
     }
     return json.dumps({**base, **overrides})
 

@@ -99,6 +99,7 @@ function NewChildForm({ onCreated }: { onCreated: (c: ChildView) => void }) {
 
 function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildView) => void }) {
   const [profile, setProfile] = useState({ nickname: child.nickname, grade: child.grade, username: child.username });
+  const [callName, setCallName] = useState(child.call_name ?? "");
   const [password, setPassword] = useState("");
   const [minutes, setMinutes] = useState(child.daily_minutes_limit);
   const [turnMode, setTurnMode] = useState<TurnMode>(child.turn_mode);
@@ -122,6 +123,7 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
       const body = {
         ...profile, daily_minutes_limit: minutes, turn_mode: turnMode, password: password || undefined,
         level: level === child.level ? undefined : level,
+        call_name: callName.trim() === (child.call_name ?? "") ? undefined : callName.trim(),
       };
       onSaved(await api<ChildView>(`/api/children/${child.id}`, { method: "PATCH", body }));
       setPassword("");
@@ -154,6 +156,15 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
             <input value={profile[key]} onChange={(e) => setProfile({ ...profile, [key]: e.target.value })} />
           </label>
         ))}
+        <label>
+          伙伴怎么称呼孩子
+          <input
+            value={callName}
+            onChange={(e) => setCallName(e.target.value)}
+            maxLength={32}
+            placeholder="留空：伙伴开场时会问孩子"
+          />
+        </label>
         <label>
           新密码（不改就留空）
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />

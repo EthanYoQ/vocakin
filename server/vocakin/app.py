@@ -35,7 +35,19 @@ from .voice.session import (
     webrtc_transport,
     websocket_transport,
 )
-from .models import Child, Level, LevelSource, Parent, Persona, Provider, Role, SessionBrief, TurnMode
+from .models import (
+    MAX_CALL_NAME,
+    Child,
+    Level,
+    LevelSource,
+    Parent,
+    Persona,
+    Provider,
+    Role,
+    SessionBrief,
+    TurnMode,
+    clean_call_name,
+)
 from .personas import personas
 from .security import (
     KeyCipher,
@@ -70,6 +82,7 @@ class ChildUpdate(BaseModel):
     level: Level | None = None
     daily_minutes_limit: int | None = Field(default=None, ge=1, le=240)
     turn_mode: TurnMode | None = None
+    call_name: str | None = Field(default=None, max_length=MAX_CALL_NAME)  # 空字符串：清掉，伙伴下次重新问
 
 
 class KeyBody(BaseModel):
@@ -79,7 +92,7 @@ class KeyBody(BaseModel):
 
 class PersonaChoice(BaseModel):
     persona_id: str
-    persona_name: str = Field(min_length=1, max_length=32)
+    persona_name: str | None = Field(default=None, max_length=32)  # 不填就用孩子以前给它起的名字或默认名
 
 
 class ChildView(BaseModel):
@@ -97,6 +110,7 @@ class ChildView(BaseModel):
     api_key_last4: str | None
     daily_minutes_limit: int
     turn_mode: TurnMode
+    call_name: str | None
 
 
 class PersonaView(BaseModel):
@@ -156,7 +170,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             level=child.level, level_source=child.level_source,
             persona_id=child.persona_id if chosen else None, persona_name=child.persona_name if chosen else None,
             provider=child.provider, api_key_last4=last4,
-            daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode,
+            daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode, call_name=child.call_name,
         )
 
     def current_identity(request: HTTPConnection) -> tuple[Role, int]:
@@ -256,6 +270,11 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             changes["password_hash"] = hash_password(changes.pop("password"))
         if "level" in changes:
             changes["level_source"] = "parent"
+        if "call_name" in changes:
+            raw = changes["call_name"]
+            changes["call_name"] = clean_call_name(raw)
+            if raw.strip() and changes["call_name"] is None:
+                raise HTTPException(400, "称呼只能是名字（字母或汉字），不超过 32 个字")
         try:
             return child_view(db.update_child(child.id, **changes))
         except ValueError as e:
@@ -281,10 +300,12 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     @app.post("/api/me/persona")
     def choose_persona(body: PersonaChoice, child: Annotated[Child, Depends(require_child)]) -> ChildView:
-        if body.persona_id not in personas():
+        persona = personas().get(body.persona_id)
+        if not persona:
             raise HTTPException(400, "没有这个伙伴")
-        updated = db.update_child(child.id, persona_id=body.persona_id, persona_name=body.persona_name.strip())
-        return child_view(updated)
+        name = ((body.persona_name or "").strip() or db.companion_names(child.id).get(body.persona_id)
+                or persona.default_name)
+        return child_view(db.choose_persona(child.id, body.persona_id, name))
 
     app.include_router(learning_router(learning, require_child, owned_child))
 
@@ -316,10 +337,10 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         persona, api_key, left = check_can_start(child)
         voice = persona.voice_openai if child.provider == "openai" else persona.voice_gemini
         return SessionPlan(
-            child_id=child.id, provider=child.provider, api_key=api_key,
+            child_id=child.id, persona_id=persona.id, provider=child.provider, api_key=api_key,
             instructions=build_instructions(child, persona, brief, load_micro_skills()),
             voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
-            goal=brief.goal, opening=opening_message(brief),
+            goal=brief.goal, opening=opening_message(brief, child),
         )
 
     @app.get("/api/session/preflight")
