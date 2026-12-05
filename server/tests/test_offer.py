@@ -14,7 +14,7 @@ def login_child(app):
 
 
 def choose_persona(child_client):
-    child_client.post("/api/me/persona", json={"persona_id": "pip", "persona_name": "Pip"})
+    child_client.post("/api/me/persona", json={"persona_id": "sprite", "persona_name": "Sprout"})
 
 
 def test_parent_cannot_open_voice_session(parent_client):

@@ -149,9 +149,12 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     def child_view(child: Child) -> ChildView:
         last4 = key_last4(child)
+        # 选过的角色下线了，就当作还没选，前端会带孩子重新选一个
+        chosen = child.persona_id in personas()
         return ChildView(
             id=child.id, nickname=child.nickname, grade=child.grade, username=child.username,
-            level=child.level, level_source=child.level_source, persona_id=child.persona_id, persona_name=child.persona_name,
+            level=child.level, level_source=child.level_source,
+            persona_id=child.persona_id if chosen else None, persona_name=child.persona_name if chosen else None,
             provider=child.provider, api_key_last4=last4,
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode,
         )

@@ -79,7 +79,7 @@ def test_key_from_old_secret_shows_as_unset_instead_of_crashing(settings, parent
     r = parent_client.get("/api/children")
     assert r.status_code == 200
     assert r.json()[0]["api_key_last4"] is None
-    child_client.post("/api/me/persona", json={"persona_id": "pip", "persona_name": "Pip"})
+    child_client.post("/api/me/persona", json={"persona_id": "sprite", "persona_name": "Sprout"})
     r = child_client.get("/api/session/preflight")
     assert r.status_code == 409
     assert "无法解密" in r.json()["detail"]

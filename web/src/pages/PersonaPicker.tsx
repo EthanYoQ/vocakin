@@ -31,7 +31,7 @@ export function PersonaPicker({ current, onPicked }: { current: ChildView; onPic
     <main className="page stack">
       <h2>选一个英语伙伴</h2>
       <p className="muted">它会记住你们聊过的事。以后也可以换。</p>
-      <div className="grid">
+      <div className="grid persona-grid">
         {personas.map((p) => (
           <button key={p.id} className={`persona ${selected === p.id ? "selected" : ""}`} onClick={() => choose(p)}>
             <PersonaPortrait personaId={p.id} label={p.default_name} state="idle" />

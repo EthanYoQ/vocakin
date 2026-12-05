@@ -151,3 +151,13 @@ def test_existing_database_is_migrated(tmp_path):
     db = Database(path)
     assert db.get_child(1).level_source == "default"
     assert db._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_settlement_waits_while_the_session_is_still_closing(learning_app):
+    app, _ = learning_app
+    _, kid, child_id = setup_child(app)
+    sid = add_session(app, child_id)
+    closing = app.state.db.start_session(child_id, now_utc())
+    assert kid.get("/api/me/settlement").status_code == 409
+    app.state.db.end_session(closing.id, now_utc(), 0)
+    assert kid.get("/api/me/settlement").json()["session_id"] == closing.id != sid

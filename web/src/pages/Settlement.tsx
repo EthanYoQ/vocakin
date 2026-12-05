@@ -13,7 +13,7 @@ import {
   Ticket,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type CheckinView, errorText, type KeptCardView, type SettlementView } from "../api";
+import { api, ApiError, type CheckinView, errorText, type KeptCardView, type SettlementView } from "../api";
 import { calendarCells, type CellKind, madeUpYesterday, turnsToGo } from "../checkin";
 
 const POLL_MS = 2000;
@@ -35,8 +35,12 @@ export function SettlementPage(props: { companion: string; onContinue: () => voi
         setView(v);
         if (v.analysis !== "pending") return;
       } catch (e) {
-        if (!stopped) setError(errorText(e));
-        return;
+        if (stopped) return;
+        const closing = e instanceof ApiError && e.status === 409;
+        if (!closing || Date.now() - began > POLL_LIMIT_MS) {
+          setError(errorText(e));
+          return;
+        }
       }
       if (Date.now() - began > POLL_LIMIT_MS) setGaveUp(true);
       else setTimeout(poll, POLL_MS);

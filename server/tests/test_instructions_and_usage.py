@@ -14,7 +14,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 def make_child(**overrides) -> Child:
     base = dict(id=1, nickname="Kiki", grade="4", username="kiki", password_hash="x", level="L2",
-                persona_id="kai", persona_name="Beep", provider="openai", api_key_encrypted=None,
+                persona_id="bengbeng", persona_name="Beep", provider="openai", api_key_encrypted=None,
                 daily_minutes_limit=30, turn_mode="natural")
     return Child(**{**base, **overrides})
 
@@ -27,10 +27,10 @@ def brief(memories=(), goal=SkillGoal("L2-04"), hook=None, resume=()) -> Session
 
 
 def test_build_instructions_fills_every_placeholder():
-    text = build_instructions(make_child(), personas()["kai"], brief(), CATALOG)
+    text = build_instructions(make_child(), personas()["bengbeng"], brief(), CATALOG)
     assert "{{" not in text
     assert "Your name is Beep." in text
-    assert "12-year-old boy" in text
+    assert "Siberian husky" in text
     assert "You are Kai" not in text
     assert "Kiki" in text and "grade 4" in text and "level is L2" in text
     assert NO_MEMORIES in text
@@ -40,15 +40,15 @@ def test_build_instructions_fills_every_placeholder():
 
 def test_build_instructions_lists_memories_and_falls_back_to_default_name():
     child = make_child(persona_name=None)
-    text = build_instructions(child, personas()["pip"], brief(["Has a show on Friday"], hook="How was the show?"),
+    text = build_instructions(child, personas()["sprite"], brief(["Has a show on Friday"], hook="How was the show?"),
                               CATALOG)
-    assert "Your name is Pip." in text
+    assert "Your name is Sprout." in text
     assert "- Has a show on Friday" in text
     assert "Your question from last time: How was the show?" in text
 
 
 def test_build_instructions_placement_hides_level_and_resume_carries_last_lines():
-    text = build_instructions(make_child(), personas()["pip"],
+    text = build_instructions(make_child(), personas()["sprite"],
                               brief(goal=PlacementGoal(), resume=[("child", "We have a show"), ("companion", "Cool!")]),
                               CATALOG)
     assert "level is not known yet" in text and "Never say this is a test" in text
@@ -57,7 +57,7 @@ def test_build_instructions_placement_hides_level_and_resume_carries_last_lines(
 
 def test_build_instructions_rejects_unknown_placeholder():
     with pytest.raises(KeyError):
-        build_instructions(make_child(), personas()["pip"], brief(), CATALOG, template="{{nope}}")
+        build_instructions(make_child(), personas()["sprite"], brief(), CATALOG, template="{{nope}}")
 
 
 def at(hour: int, minute: int = 0, day: int = 4) -> datetime:

@@ -63,8 +63,14 @@ def test_logout_invalidates_cookie(parent_client):
 
 def test_child_picks_and_renames_persona(child_client):
     ids = [p["id"] for p in child_client.get("/api/personas").json()]
-    assert ids == ["pip", "momo", "kai", "luna", "leo", "iris"]
-    r = child_client.post("/api/me/persona", json={"persona_id": "kai", "persona_name": "Beep"})
-    assert r.json()["persona_id"] == "kai"
+    assert ids == ["sprite", "bengbeng", "elder"]
+    r = child_client.post("/api/me/persona", json={"persona_id": "bengbeng", "persona_name": "Beep"})
+    assert r.json()["persona_id"] == "bengbeng"
     assert r.json()["persona_name"] == "Beep"
     assert child_client.post("/api/me/persona", json={"persona_id": "x", "persona_name": "X"}).status_code == 400
+
+
+def test_retired_persona_counts_as_not_chosen(app, child_id, child_client):
+    app.state.db.update_child(child_id, persona_id="kai", persona_name="Kai")
+    me = child_client.get("/api/me").json()["child"]
+    assert me["persona_id"] is None and me["persona_name"] is None

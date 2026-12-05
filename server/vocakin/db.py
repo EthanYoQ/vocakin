@@ -336,6 +336,10 @@ class Database:
         rows = self._conn.execute("SELECT * FROM sessions WHERE child_id = ? ORDER BY id", (child_id,)).fetchall()
         return [_session(r) for r in rows]
 
+    def has_open_session(self, child_id: int) -> bool:
+        return _one(self._conn, "SELECT 1 FROM sessions WHERE child_id = ? AND ended_at IS NULL LIMIT 1",
+                    (child_id,)) is not None
+
     def latest_ended_session(self, child_id: int) -> Session | None:
         row = _one(
             self._conn,

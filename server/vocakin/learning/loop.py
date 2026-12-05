@@ -251,6 +251,10 @@ class LearningLoop:
         days = day_practices(self._db.sessions(child.id), self._tz)
         return checkin_status(days, self._clock().astimezone(self._tz).date())
 
+    def session_closing(self, child: Child) -> bool:
+        """刚挂断时服务端还要一两秒才把会话记为结束，这段时间结算还拿不到这一次。"""
+        return self._db.has_open_session(child.id)
+
     def settlement(self, child: Child) -> Settlement | None:
         """孩子最近一次已结束的会话：打卡立即可用，分析部分可能还在 pending。"""
         session = self._db.latest_ended_session(child.id)

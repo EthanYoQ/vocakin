@@ -132,6 +132,8 @@ def learning_router(learning: LearningLoop, require_child: Callable[..., Child],
 
     @router.get("/api/me/settlement")
     def settlement(child: ChildDep) -> SettlementView:
+        if learning.session_closing(child):
+            raise HTTPException(409, "这次聊天还在收尾")
         view = learning.settlement(child)
         if view is None:
             raise HTTPException(404, "还没有练习记录")

@@ -3,6 +3,7 @@ import {
   PipecatClientAudio,
   PipecatClientProvider,
   usePipecatClient,
+  usePipecatClientMediaTrack,
   useRTVIClientEvent,
 } from "@pipecat-ai/client-react";
 import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
@@ -10,18 +11,20 @@ import {
   Captions,
   CaptionsOff,
   Hourglass,
+  LifeBuoy,
   Lightbulb,
   MessageSquarePlus,
   Mic,
+  PhoneOff,
   Play,
   Repeat,
-  Square,
   Turtle,
+  X,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, type ChildView, errorText } from "../api";
-import { avatarReducer, initialAvatar } from "../avatar";
-import { PersonaPortrait } from "../Portrait";
+import { AVATAR_LABELS, avatarReducer, initialAvatar } from "../avatar";
+import { Companion3D } from "../companion/Companion3D";
 import { FunCardsPage, HomeStats, SettlementPage } from "./Settlement";
 import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
 
@@ -96,12 +99,21 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
   const [lines, setLines] = useState<Line[]>([]);
   const [avatar, dispatch] = useReducer(avatarReducer, initialAvatar);
   const [showCards, setShowCards] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [waveKey, setWaveKey] = useState(0);
+  const greeted = useRef(false);
+  const voice = usePipecatClientMediaTrack("audio", "bot");
   const pushToTalk = child.turn_mode === "push_to_talk";
 
   useRTVIClientEvent(RTVIEvent.UserStartedSpeaking, () => dispatch({ type: "userStartedSpeaking" }));
   useRTVIClientEvent(RTVIEvent.UserStoppedSpeaking, () => dispatch({ type: "userStoppedSpeaking" }));
   useRTVIClientEvent(RTVIEvent.BotStartedSpeaking, () => {
     dispatch({ type: "botStartedSpeaking" });
+    // 每次会话的开场白挥一次手
+    if (!greeted.current) {
+      greeted.current = true;
+      setWaveKey((k) => k + 1);
+    }
     setLines((ls) => [...ls, { speaker: "companion", text: "" }]);
   });
   useRTVIClientEvent(RTVIEvent.BotStoppedSpeaking, () => dispatch({ type: "botStoppedSpeaking" }));
@@ -140,6 +152,8 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
     if (!client) return;
     setError("");
     setLines([]);
+    setHelpOpen(false);
+    greeted.current = false;
     setPhase("connecting");
     try {
       // 先预检，让"没配 key""今天时间用完"这类原因用中文显示，而不是 WebRTC 握手失败
@@ -183,89 +197,119 @@ function ChatRoom(props: { child: ChildView; onChangePersona: () => void; switch
   }
   if (showCards && phase === "ready") return <FunCardsPage onBack={() => setShowCards(false)} />;
 
+  const help = (kind: HelpKind) => {
+    send("help", { kind });
+    dispatch({ type: "helpPressed" });
+    setHelpOpen(false);
+  };
+  const lastLine = lines.filter((l) => l.text.trim()).at(-1);
+
   return (
     <main className="page chat">
       {phase === "ready" && <HomeStats onOpenCards={() => setShowCards(true)} onOpenLast={() => setPhase("summary")} />}
-      <section className="stage">
-        <PersonaPortrait personaId={child.persona_id ?? ""} label={name} state={avatar.kind} />
-        <div className="row">
-          {live ? (
-            <button className="danger" onClick={stop}>
-              <Square size={18} /> 结束
-            </button>
-          ) : (
-            <button className="primary big" onClick={start} disabled={phase === "connecting"}>
-              <Play size={20} /> {phase === "connecting" ? "连接中" : `和 ${name} 聊天`}
-            </button>
-          )}
-          <button onClick={() => setCaptionsOn((on) => !on)}>
-            {captionsOn ? <CaptionsOff size={18} /> : <Captions size={18} />} {captionsOn ? "关字幕" : "开字幕"}
-          </button>
-          {!live && (
-            <button className="ghost" onClick={onChangePersona}>
-              <Repeat size={18} /> 换伙伴
-            </button>
-          )}
-        </div>
-        {error && <p className="error">{error}</p>}
-        {live && route && <p className="muted route">语音线路：{ROUTE_LABEL[route]}</p>}
-      </section>
-
-      <section className="row helpers">
-        {HELP_BUTTONS.map((b) => (
+      <section className={`call call-${avatar.kind} ${live ? "live" : ""}`}>
+        <Companion3D
+          personaId={child.persona_id ?? ""}
+          label={name}
+          state={avatar.kind}
+          voice={voice}
+          waveKey={waveKey}
+        />
+        <header className="call-top">
+          <span className="call-name">{name}</span>
+          {live && <span className="call-state">{AVATAR_LABELS[avatar.kind]}</span>}
+          <span className="spacer" />
           <button
-            key={b.kind}
-            disabled={!live}
-            onClick={() => {
-              send("help", { kind: b.kind });
-              dispatch({ type: "helpPressed" });
-            }}
+            className="round soft"
+            onClick={() => setCaptionsOn((on) => !on)}
+            aria-label={captionsOn ? "关字幕" : "开字幕"}
+            title={captionsOn ? "关字幕" : "开字幕"}
           >
-            {b.icon} {b.label}
+            {captionsOn ? <CaptionsOff size={20} /> : <Captions size={20} />}
           </button>
-        ))}
-        <HoldButton
-          disabled={!live}
-          onPress={() => {
-            send("think", { state: "start" });
-            dispatch({ type: "thinkPressed" });
-          }}
-          onRelease={() => {
-            send("think", { state: "stop" });
-            dispatch({ type: "thinkReleased" });
-          }}
-        >
-          <Hourglass size={18} /> 等我想想
-        </HoldButton>
-        {pushToTalk && (
-          <HoldButton
-            className="primary"
-            disabled={!live}
-            onPress={() => {
-              send("push_to_talk", { state: "start" });
-              dispatch({ type: "userStartedSpeaking" });
-            }}
-            onRelease={() => {
-              send("push_to_talk", { state: "stop" });
-              dispatch({ type: "userStoppedSpeaking" });
-            }}
-          >
-            <Mic size={18} /> 按住说话
-          </HoldButton>
-        )}
-      </section>
+        </header>
 
-      {captionsOn && (
-        <section className="card captions">
-          {lines.length === 0 && <p className="muted">字幕会显示在这里</p>}
-          {lines.filter((l) => l.text.trim()).map((l, i) => (
-            <p key={i} className={l.speaker}>
-              <strong>{l.speaker === "child" ? child.nickname : name}：</strong>
-              {l.text}
-            </p>
-          ))}
-        </section>
-      )}
+        {captionsOn && lastLine && (
+          <p className={`call-caption ${lastLine.speaker}`}>
+            <strong>{lastLine.speaker === "child" ? child.nickname : name}</strong>
+            {lastLine.text}
+          </p>
+        )}
+
+        {helpOpen && live && (
+          <div className="help-tray" role="menu">
+            {HELP_BUTTONS.map((b) => (
+              <button key={b.kind} role="menuitem" onClick={() => help(b.kind)}>
+                {b.icon} {b.label}
+              </button>
+            ))}
+            <HoldButton
+              disabled={false}
+              onPress={() => {
+                send("think", { state: "start" });
+                dispatch({ type: "thinkPressed" });
+              }}
+              onRelease={() => {
+                send("think", { state: "stop" });
+                dispatch({ type: "thinkReleased" });
+              }}
+            >
+              <Hourglass size={18} /> 按住：等我想想
+            </HoldButton>
+          </div>
+        )}
+
+        <footer className="call-bar">
+          {live ? (
+            <>
+              <button key="end" className="round end" onClick={stop} aria-label="结束" title="结束">
+                <PhoneOff size={22} />
+              </button>
+              {pushToTalk ? (
+                <HoldButton
+                  className="mic-orb"
+                  disabled={false}
+                  onPress={() => {
+                    send("push_to_talk", { state: "start" });
+                    dispatch({ type: "userStartedSpeaking" });
+                  }}
+                  onRelease={() => {
+                    send("push_to_talk", { state: "stop" });
+                    dispatch({ type: "userStoppedSpeaking" });
+                  }}
+                >
+                  <Mic size={30} />
+                  <span className="mic-hint">按住说话</span>
+                </HoldButton>
+              ) : (
+                <div className="mic-orb" aria-label="麦克风已打开，直接说就行">
+                  <Mic size={30} />
+                  <span className="mic-hint">直接说就行</span>
+                </div>
+              )}
+              <button
+                className={`round soft ${helpOpen ? "on" : ""}`}
+                onClick={() => setHelpOpen((o) => !o)}
+                aria-label="需要帮忙"
+                title="需要帮忙"
+              >
+                {helpOpen ? <X size={22} /> : <LifeBuoy size={22} />}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="call-start" onClick={start} disabled={phase === "connecting"}>
+                <Play size={22} /> {phase === "connecting" ? "正在接通" : `和 ${name} 聊天`}
+              </button>
+              <button className="round soft" onClick={onChangePersona} aria-label="换伙伴" title="换伙伴">
+                <Repeat size={20} />
+              </button>
+            </>
+          )}
+        </footer>
+      </section>
+      {error && <p className="error call-error">{error}</p>}
+      {live && route && <p className="muted route">语音线路：{ROUTE_LABEL[route]}</p>}
     </main>
   );
 }
