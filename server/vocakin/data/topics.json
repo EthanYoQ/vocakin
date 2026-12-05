@@ -94,7 +94,7 @@
       {"id": "heidou.colors", "icon": "palette", "title_zh": "黑色酷不酷", "title_en": "Black is cool!",
        "opener": "You are black from your ears to your tail. Ask the child their favorite color: is it black like you, or something else?",
        "levels": ["L1", "L2", "L3", "L4"]},
-      {"id": "heidou.family", "icon": "cat", "title_zh": "我的灰灰姐姐", "title_en": "My big sister Huihui",
+      {"id": "heidou.family", "icon": "cat", "title_zh": "我的灰灰哥哥", "title_en": "My big brother Huihui",
        "opener": "You live with Huihui, an older grey cat who looks after you. Ask the child: do they have a brother, a sister or a pet at home?",
        "levels": ["L1", "L2", "L3", "L4"]}
     ],
@@ -119,6 +119,29 @@
        "levels": ["L2", "L3", "L4", "L5", "L6"]},
       {"id": "huihui.bedtime", "icon": "book-open", "title_zh": "睡前读什么", "title_en": "Bedtime stories",
        "opener": "You like listening to bedtime stories with the family. Ask the child: do they read a book before bed, yes or no? What is it about?",
+       "levels": ["L2", "L3", "L4", "L5", "L6"]}
+    ],
+    "chunjuan": [
+      {"id": "chunjuan.mat", "icon": "puzzle", "title_zh": "字母地垫", "title_en": "The ABC mat",
+       "opener": "You just walked across the colorful ABC mat. Ask the child: what is your favorite letter? Is it A or B?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "chunjuan.jump", "icon": "rocket", "title_zh": "跳得高高的", "title_en": "Jump up high!",
+       "opener": "You just jumped onto the top of the bookshelf. Ask the child: can you jump high, yes or no?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "chunjuan.ears", "icon": "sparkles", "title_zh": "大耳朵听一听", "title_en": "Big ears!",
+       "opener": "You have very big ears and you love listening. Ask the child what they can hear right now: a car, a bird or music?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "chunjuan.food", "icon": "sandwich", "title_zh": "春卷爱吃什么", "title_en": "Yummy food",
+       "opener": "Your name is a kind of food: spring roll! Ask the child their favorite food: noodles or dumplings?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "chunjuan.curly", "icon": "wind", "title_zh": "卷卷的毛", "title_en": "Curly fur",
+       "opener": "Your fur is short and curly. Ask the child about their hair: is it long or short?",
+       "levels": ["L1", "L2", "L3", "L4", "L5"]},
+      {"id": "chunjuan.explore", "icon": "map", "title_zh": "家里探险", "title_en": "Home adventure",
+       "opener": "You explored every room in the house today. Ask the child which room they like best: the bedroom or the living room?",
+       "levels": ["L2", "L3", "L4", "L5", "L6"]},
+      {"id": "chunjuan.weekend", "icon": "bike", "title_zh": "周末去哪玩", "title_en": "Weekend fun",
+       "opener": "You love adventures. Ask the child where they like to go on the weekend: the park or the playground?",
        "levels": ["L2", "L3", "L4", "L5", "L6"]}
     ]
   },

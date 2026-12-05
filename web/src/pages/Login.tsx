@@ -1,11 +1,12 @@
 import { type FormEvent, useState } from "react";
 import { api, errorText } from "../api";
 
-// 登录页的三位伙伴：BengBeng 站中间、最大，黑豆和灰灰在两侧露半个身子
+// 登录页的四只宠物：BengBeng 站中间最前，黑豆和灰灰在两侧，春卷在后排
 const FRIENDS = [
   { id: "heidou", name: "Heidou" },
   { id: "bengbeng", name: "BengBeng" },
   { id: "huihui", name: "Huihui" },
+  { id: "chunjuan", name: "Chunjuan" },
 ] as const;
 
 export function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {

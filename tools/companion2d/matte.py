@@ -25,7 +25,8 @@ def grow(seed, allowed):
         nxt &= allowed
         if (nxt == cur).all(): return cur
         cur = nxt
-seed = np.zeros_like(near_bg); seed[0] = seed[-1] = True; seed[:, 0] = seed[:, -1] = True
+# 底边不当起点：底边是胸口截断处，白色胸毛和背景灰很像，从底边泛洪会把胸口抠穿。底角的背景会从左右边连过去
+seed = np.zeros_like(near_bg); seed[0] = True; seed[:, 0] = seed[:, -1] = True
 bgmask = grow(seed, near_bg)
 
 # 背景往里扩 6px 是毛发过渡带，带内用算出的透明度；再往里才是实心的主体

@@ -643,9 +643,11 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .login-sub { position: absolute; left: 24px; top: 184px; margin: 0; font-size: 15px; font-weight: 700; }
 .login-friends { position: absolute; left: 0; right: 0; bottom: -4px; height: 236px; }
 .login-friend { position: absolute; bottom: 0; display: block; pointer-events: none; user-select: none; }
-.login-bengbeng { left: 50%; width: 236px; margin-left: -118px; z-index: 1; }
-.login-heidou { left: -34px; width: 196px; bottom: -6px; }
-.login-huihui { right: -40px; width: 196px; bottom: -6px; }
+/* 合影站位：四只并排，BengBeng 和春卷在中间、BengBeng 稍大站最前，黑豆、灰灰在两边露半个身子。按舞台宽度的百分比摆，各种屏幕比例一致 */
+.login-heidou { left: -7%; width: 36%; bottom: -6px; z-index: 1; }
+.login-bengbeng { left: 18%; width: 40%; z-index: 3; }
+.login-chunjuan { left: 46%; width: 36%; z-index: 2; }
+.login-huihui { right: -7%; width: 36%; bottom: -6px; z-index: 1; }
 .login-sheet {
   flex: 1; position: relative; z-index: 2; margin-top: -24px; background: #fff; border-radius: 28px 28px 0 0;
   padding: 28px 24px 32px; display: flex; flex-direction: column; gap: 16px;
@@ -673,9 +675,6 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .login-hello { left: 40px; top: 96px; font-size: 96px; }
   .login-sub { left: 40px; top: 300px; font-size: 18px; }
   .login-friends { height: 400px; }
-  .login-bengbeng { width: 400px; margin-left: -200px; }
-  .login-heidou { left: 0; width: 300px; }
-  .login-huihui { right: 0; width: 300px; }
   .login-sheet {
     flex: none; width: 440px; margin: 0; border-radius: 0; padding: 0 48px; justify-content: center;
   }
@@ -688,9 +687,6 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .login-hello { font-size: 76px; }
   .login-sub { top: 236px; font-size: 17px; }
   .login-friends { left: 50%; right: auto; width: 640px; margin-left: -320px; height: 300px; }
-  .login-bengbeng { width: 300px; margin-left: -150px; }
-  .login-heidou { left: 0; width: 240px; }
-  .login-huihui { right: 0; width: 240px; }
   .login-sheet { align-items: center; padding-top: 36px; }
   .login-sheet > * { width: 100%; max-width: 520px; }
 }

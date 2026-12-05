@@ -63,7 +63,7 @@ def test_logout_invalidates_cookie(parent_client):
 
 def test_child_picks_and_renames_persona(child_client):
     ids = [p["id"] for p in child_client.get("/api/personas").json()]
-    assert ids == ["sprite", "bengbeng", "elder", "heidou", "huihui"]
+    assert ids == ["sprite", "bengbeng", "elder", "heidou", "huihui", "chunjuan"]
     r = child_client.post("/api/me/persona", json={"persona_id": "bengbeng", "persona_name": "Beep"})
     assert r.json()["persona_id"] == "bengbeng"
     assert r.json()["persona_name"] == "Beep"
