@@ -178,7 +178,7 @@ def test_pick_memories_prefers_search_hits_then_kind_and_recency():
 
 def test_pick_hook_skips_too_short_and_old_reports():
     reports = [report(d(12, 1), hook="Did you win?"), report(d(12, 2), status="too_short")]
-    assert pick_hook(reports, d(12, 3)) == "Did you win?"
+    assert pick_hook(reports, d(12, 3)).hook == "Did you win?"
     assert pick_hook(reports, d(12, 9)) is None
 
 

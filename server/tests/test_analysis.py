@@ -50,7 +50,7 @@ def make_input(goal=SkillGoal("L2-04")) -> AnalysisInput:
 def wire(**overrides) -> str:
     base = {
         "goal_outcome": None, "skill_evidence": [], "review_checks": [], "new_reviews": [], "drop_reviews": [],
-        "fun_card": None, "highlight": None, "tomorrow_hook": None, "child_questions": [], "placement": None,
+        "fun_card": None, "highlight": None, "tomorrow_hook": None, "hook_zh": None, "child_questions": [], "placement": None,
         "memory": {"add": [], "update": [], "delete": []}, "call_name": None,
     }
     return json.dumps({**base, **overrides})

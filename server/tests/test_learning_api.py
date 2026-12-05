@@ -42,7 +42,7 @@ async def sentinel_model(provider, api_key, system, user):
         "new_reviews": [{"expression": f"{SENTINEL} went to", "skill_id": "L2-04", "child_line": 2}],
         "fun_card": {"title": f"{SENTINEL} title", "summary": f"{SENTINEL} summary"},
         "highlight": {"line": 2, "quote": f"{SENTINEL} went"},
-        "tomorrow_hook": f"{SENTINEL} hook?", "child_questions": [], "placement": None,
+        "tomorrow_hook": f"{SENTINEL} hook?", "hook_zh": None, "child_questions": [], "placement": None,
         "memory": {"add": [{"text": f"{SENTINEL} new memory", "kind": "interest"}], "update": [], "delete": []},
         "call_name": None,
     })

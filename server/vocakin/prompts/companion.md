@@ -71,4 +71,6 @@ If the child says something that suggests they are in danger, being hurt, being 
 
 {{continuation}}
 
+{{topic}}
+
 Today's small goal: {{goal}}

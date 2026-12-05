@@ -29,6 +29,10 @@ OPENING_PLACEMENT = ("[The child just joined. This is your first chat. Greet the
 OPENING_RESUME = "[The connection is back. Do not greet again. In one short sentence, pick up where you left off.]"
 OPENING_ASK_NAME = ("[The child just joined. Greet them{intro}, then ask in one short sentence if you can call them "
                     "{nickname} or if they like another name.]")
+OPENING_TOPIC = ("[The child just joined and tapped today's topic card. Greet them by name in a few words, then start "
+                 "the topic. {opener}]")
+TOPIC_LINE = ("Today's topic, picked by the child: \"{title}\". {opener} If the child wants to talk about "
+              "something else, follow the child.")
 PLACEMENT_LEVEL = "not known yet (start very simple)"
 
 NO_MEMORIES = "This is a fresh chat. You do not remember anything about the child yet."
@@ -86,6 +90,8 @@ def _opening(brief: SessionBrief, child: Child) -> str:
     if child.call_name is None:
         intro = " and say your name" if brief.first_meeting else ""
         return OPENING_ASK_NAME.format(intro=intro, nickname=child.nickname)
+    if brief.topic:
+        return OPENING_TOPIC.format(opener=brief.topic.opener)
     if brief.first_meeting:
         return OPENING_PLACEMENT
     if brief.hook:
@@ -131,5 +137,6 @@ def build_instructions(
             "memories": memory_text,
             "continuation": _continuation(brief),
             "goal": goal_directive(brief.goal, catalog),
+            "topic": TOPIC_LINE.format(title=brief.topic.title_en, opener=brief.topic.opener) if brief.topic else "",
         },
     )

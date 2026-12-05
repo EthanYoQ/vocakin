@@ -18,7 +18,7 @@ from vocakin.security import KeyCipher
 
 START = datetime(2026, 12, 5, 2, 0, tzinfo=UTC)  # 上海 12-05 10:00
 NOTHING = {"goal_outcome": None, "skill_evidence": [], "review_checks": [], "new_reviews": [], "drop_reviews": [],
-           "fun_card": None, "highlight": None, "tomorrow_hook": None, "child_questions": [], "placement": None,
+           "fun_card": None, "highlight": None, "tomorrow_hook": None, "hook_zh": None, "child_questions": [], "placement": None,
            "memory": {"add": [], "update": [], "delete": []}, "call_name": None}
 
 

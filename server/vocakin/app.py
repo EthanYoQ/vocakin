@@ -1,6 +1,7 @@
 """FastAPI 应用：登录、家长接口、孩子接口、静态前端。"""
 
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from datetime import timedelta
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -45,10 +46,13 @@ from .models import (
     Provider,
     Role,
     SessionBrief,
+    TopicCard,
+    TopicKind,
     TurnMode,
     clean_call_name,
 )
 from .personas import personas
+from .topics import find_topic, todays_topics
 from .security import (
     KeyCipher,
     hash_password,
@@ -118,6 +122,20 @@ class PersonaView(BaseModel):
     default_name: str
     intro_line: str
     suitable_levels: list[Level]
+
+
+class TopicView(BaseModel):
+    """首页话题卡。开场说明不下发：开聊只传卡 id，说明永远由服务端按 id 取。"""
+
+    id: str
+    kind: TopicKind
+    icon: str
+    title_zh: str
+    title_en: str
+
+
+def topic_view(card: TopicCard) -> TopicView:
+    return TopicView(id=card.id, kind=card.kind, icon=card.icon, title_zh=card.title_zh, title_en=card.title_en)
 
 
 def persona_view(p: Persona) -> PersonaView:
@@ -307,6 +325,13 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
                 or persona.default_name)
         return child_view(db.choose_persona(child.id, body.persona_id, name))
 
+    @app.get("/api/me/topics")
+    def my_topics(child: Annotated[Child, Depends(require_child)]) -> list[TopicView]:
+        if child.persona_id not in personas():
+            return []
+        cards = todays_topics(child, learning.outline(child), learning.today())
+        return [topic_view(c) for c in cards]
+
     app.include_router(learning_router(learning, require_child, owned_child))
 
     # 语音会话
@@ -333,8 +358,11 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             raise HTTPException(409, "保存的 API key 无法解密，请让家长重新填写") from e
         return persona, api_key, left
 
-    def plan_session(child: Child, brief: SessionBrief) -> SessionPlan:
+    def plan_session(child: Child, brief: SessionBrief, topic_id: str | None) -> SessionPlan:
         persona, api_key, left = check_can_start(child)
+        # 断线续聊时接着刚才的话说，点的卡不算数；认不出的卡 id 按随便聊处理
+        if not brief.resume:
+            brief = replace(brief, topic=find_topic(child, brief, topic_id))
         voice = persona.voice_openai if child.provider == "openai" else persona.voice_gemini
         return SessionPlan(
             child_id=child.id, persona_id=persona.id, provider=child.provider, api_key=api_key,
@@ -382,7 +410,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
     @app.post("/api/offer")
     async def offer(request: SmallWebRTCRequest, background_tasks: BackgroundTasks,
-                    child: Annotated[Child, Depends(require_child)]) -> dict:
+                    child: Annotated[Child, Depends(require_child)], topic: str | None = None) -> dict:
         check_pc_owner(request.pc_id, child)
         if request.pc_id in pc_owners:
             # 已有连接的重新协商，不是新会话
@@ -390,7 +418,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
 
         async with live_sessions.claim(child.id) as handle:
             # 旧会话已结束并落库，这时算的剩余时长和"是否已结清"才准
-            plan = plan_session(child, await learning.brief(child))
+            plan = plan_session(child, await learning.brief(child), topic)
 
             def start(connection) -> None:
                 handle.disconnect = connection.disconnect
@@ -427,7 +455,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
                 raise HTTPException(403, "请从 VocaKin 页面进入聊天")
             child = require_child(current_identity(websocket))
             async with live_sessions.claim(child.id) as handle:
-                plan = plan_session(child, await learning.brief(child))
+                plan = plan_session(child, await learning.brief(child), websocket.query_params.get("topic"))
                 transport = websocket_transport(websocket)
                 handle.disconnect = close_socket
         except HTTPException as e:

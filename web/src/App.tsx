@@ -32,32 +32,45 @@ export function App() {
   if (screen.kind === "login") return <LoginPage onLoggedIn={refresh} />;
 
   const me = screen.me;
+  if (me.role === "child") return <ChildHome child={me.child} onChanged={refresh} onLogout={logout} />;
   return (
     <div className="shell">
-      <header className="topbar">
-        <span className="brand">VocaKin</span>
-        <span className="who">{me.role === "parent" ? `家长 ${me.username}` : me.child.nickname}</span>
-        <button className="ghost" onClick={logout}>
-          <LogOut size={18} /> 退出
-        </button>
-      </header>
-      {me.role === "parent" ? <ParentPage /> : <ChildHome child={me.child} onChanged={refresh} />}
+      <TopBar who={`家长 ${me.username}`} onLogout={logout} />
+      <ParentPage />
     </div>
   );
 }
 
-function ChildHome({ child, onChanged }: { child: ChildView; onChanged: () => void }) {
+function TopBar({ who, onLogout }: { who: string; onLogout: () => void }) {
+  return (
+    <header className="topbar">
+      <span className="brand">VocaKin</span>
+      <span className="who">{who}</span>
+      <button className="ghost" onClick={onLogout}>
+        <LogOut size={18} /> 退出
+      </button>
+    </header>
+  );
+}
+
+// 孩子首页自带品牌字和「我的」入口（退出登录收在里面），所以不套顶栏；选伙伴页没有这些入口，仍带顶栏
+function ChildHome({ child, onChanged, onLogout }: { child: ChildView; onChanged: () => void; onLogout: () => void }) {
   const [picking, setPicking] = useState(!child.persona_id);
   if (picking || !child.persona_id) {
     return (
-      <PersonaPicker
-        current={child}
-        onPicked={() => {
-          setPicking(false);
-          onChanged();
-        }}
-      />
+      <div className="shell">
+        <TopBar who={child.nickname} onLogout={onLogout} />
+        <PersonaPicker
+          current={child}
+          onPicked={() => {
+            setPicking(false);
+            onChanged();
+          }}
+        />
+      </div>
     );
   }
-  return <ChatPage child={child} onChangePersona={() => setPicking(true)} onSwitched={onChanged} />;
+  return (
+    <ChatPage child={child} onChangePersona={() => setPicking(true)} onSwitched={onChanged} onLogout={onLogout} />
+  );
 }

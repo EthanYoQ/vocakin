@@ -608,7 +608,7 @@ def _report_from_json(raw: str) -> SessionReport:
         dropped_reviews=tuple(d["dropped_reviews"]),
         fun_card=FunCard(**d["fun_card"]) if d["fun_card"] else None,
         highlight=d["highlight"], hook=d["hook"], placement=d["placement"],
-        metrics=SessionMetrics(**d["metrics"]),
+        metrics=SessionMetrics(**d["metrics"]), hook_zh=d.get("hook_zh"),
     )
 
 

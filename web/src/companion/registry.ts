@@ -43,3 +43,12 @@ export type CompanionId = keyof typeof COMPANIONS;
 export function companionFor(personaId: string): CompanionRig | null {
   return (COMPANIONS as Record<string, CompanionRig>)[personaId] ?? null;
 }
+
+// 首页舞台的平涂底色（field）和切换按钮的浅色底（chip）。没登记的角色用 BengBeng 的配色
+const COLORS: Record<string, { field: string; chip: string }> = {
+  bengbeng: { field: "#9fd3f0", chip: "#cde9f8" },
+  sprite: { field: "#b8e3b0", chip: "#c9ecc4" },
+  elder: { field: "#ffc4b8", chip: "#ffd6cf" },
+};
+
+export const companionColors = (personaId: string) => COLORS[personaId] ?? COLORS.bengbeng;

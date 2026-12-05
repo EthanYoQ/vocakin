@@ -180,11 +180,12 @@ def latest_meaningful(reports: Sequence[SessionReport]) -> SessionReport | None:
     return analyzed[-1] if analyzed else None
 
 
-def pick_hook(reports: Sequence[SessionReport], today: date) -> str | None:
+def pick_hook(reports: Sequence[SessionReport], today: date) -> SessionReport | None:
+    """留下有效悬念的那份报告（悬念和它的中文卡面都在上面）；过期或最近一次没留悬念就是 None。"""
     last = latest_meaningful(reports)
-    if not last or (today - last.day).days > HOOK_MAX_AGE_DAYS:
+    if not last or not last.hook or (today - last.day).days > HOOK_MAX_AGE_DAYS:
         return None
-    return last.hook
+    return last
 
 
 def day_practices(sessions: Sequence[Session], tz: tzinfo) -> list[DayPractice]:

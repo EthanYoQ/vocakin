@@ -60,4 +60,8 @@ describe("relayUrl", () => {
     expect(relayUrl({ protocol: "https:", host: "vocakin.orz.md" })).toBe("wss://vocakin.orz.md/api/ws");
     expect(relayUrl({ protocol: "http:", host: "127.0.0.1:7860" })).toBe("ws://127.0.0.1:7860/api/ws");
   });
+
+  it("点卡开聊时带上卡 id", () => {
+    expect(relayUrl({ protocol: "https:", host: "a.b" }, "bengbeng.car_ride")).toBe("wss://a.b/api/ws?topic=bengbeng.car_ride");
+  });
 });

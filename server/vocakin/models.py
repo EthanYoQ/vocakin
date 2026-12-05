@@ -198,6 +198,7 @@ class SessionReport:
     hook: str | None  # 明日悬念
     placement: Level | None
     metrics: SessionMetrics
+    hook_zh: str | None = None  # 悬念的中文卡面；旧报告没有这个字段
 
 
 MemoryKind = Literal["interest", "upcoming", "unfinished_story", "person", "other"]
@@ -292,6 +293,23 @@ class CheckinStatus:
     days: tuple[CalendarDay, ...]  # 最近 35 天
 
 
+TopicKind = Literal["hook", "persona", "general"]
+TITLE_ZH_MAX = 12  # 话题卡中文卡面的字数上限，手机卡片上两行放得下
+
+
+@dataclass(frozen=True)
+class TopicCard:
+    """今日话题卡。opener 是给伙伴的英文开场说明，只在服务端使用。"""
+
+    id: str
+    kind: TopicKind
+    icon: str  # lucide 图标名
+    title_zh: str
+    title_en: str
+    opener: str
+    levels: tuple[Level, ...]
+
+
 @dataclass(frozen=True)
 class SessionBrief:
     goal: Goal
@@ -299,6 +317,8 @@ class SessionBrief:
     hook: str | None
     resume: tuple[tuple[Speaker, str], ...]  # 接着聊：上次会话最后几句；空就是正常开场
     first_meeting: bool = False  # 这位伙伴还没和孩子聊过；记忆是从别的伙伴那里听来的
+    hook_zh: str | None = None
+    topic: TopicCard | None = None  # 孩子点的话题卡；随便聊和接着聊时为空
 
     @property
     def placement(self) -> bool:

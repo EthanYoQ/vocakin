@@ -31,6 +31,17 @@ export interface PersonaView {
   suitable_levels: Level[];
 }
 
+export type TopicKind = "hook" | "persona" | "general";
+
+/** 今日话题卡。开场说明不下发，开聊时只带 id */
+export interface TopicView {
+  id: string;
+  kind: TopicKind;
+  icon: string;
+  title_zh: string;
+  title_en: string;
+}
+
 export type CalendarKind = "practiced" | "made_up" | "missed";
 export type EvidenceState = "independent" | "prompted" | "modelled";
 

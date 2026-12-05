@@ -7,6 +7,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
@@ -202,6 +203,14 @@ class LearningLoop:
     # 会前
 
     async def brief(self, child: Child) -> SessionBrief:
+        outline = self.outline(child)
+        if child.provider != "openai" or not self._db.child_is_settled(child.id):
+            return outline
+        memories = await self._recall(child, self._db.reports(child.id), outline.hook, outline.goal)
+        return replace(outline, memories=memories)
+
+    def outline(self, child: Child) -> SessionBrief:
+        """会前除记忆以外的一切，不碰 mem0。首页话题卡也用它，悬念卡和开场走同一道"已结清"闸门。"""
         now = self._clock()
         today = now.astimezone(self._tz).date()
         reports = self._db.reports(child.id)
@@ -220,11 +229,11 @@ class LearningLoop:
             tail = self._db.transcript(last.id)[-RESUME_TAIL_LINES:]
             if tail:
                 goal, resume = last.goal, tuple((ln.speaker, ln.text) for ln in tail)
-        if not self._db.child_is_settled(child.id):
-            return SessionBrief(goal=goal, memories=(), hook=None, resume=resume, first_meeting=first_meeting)
-        hook = None if resume else pick_hook([r for r in reports if r.session_id in mine], today)
-        memories = await self._recall(child, reports, hook, goal) if child.provider == "openai" else ()
-        return SessionBrief(goal=goal, memories=memories, hook=hook, resume=resume, first_meeting=first_meeting)
+        hooked = None
+        if not resume and self._db.child_is_settled(child.id):
+            hooked = pick_hook([r for r in reports if r.session_id in mine], today)
+        return SessionBrief(goal=goal, memories=(), hook=hooked.hook if hooked else None, resume=resume,
+                            first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None)
 
     async def _recall(self, child: Child, reports: list[SessionReport], hook: str | None, goal: Goal) -> tuple[str, ...]:
         """语义检索：以明日悬念和上次的话题为查询取前 5 条，检索不到或超时就按类型和时间补足。"""

@@ -32,8 +32,9 @@ export async function connectWithFallback(attempts: RouteAttempts, timeoutMs = D
   return "relay";
 }
 
-export function relayUrl(location: { protocol: string; host: string }): string {
-  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`;
+export function relayUrl(location: { protocol: string; host: string }, topic: string | null = null): string {
+  const query = topic ? `?topic=${encodeURIComponent(topic)}` : "";
+  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws${query}`;
 }
 
 const NORMAL_CLOSE = new Set([1000, 1001, 1005]);

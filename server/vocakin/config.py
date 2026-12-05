@@ -13,6 +13,7 @@ SERVER_DIR = PACKAGE_DIR.parent
 REPO_DIR = SERVER_DIR.parent
 WEB_DIST_DIR = REPO_DIR / "web" / "dist"
 PERSONAS_PATH = PACKAGE_DIR / "data" / "personas.json"
+TOPICS_PATH = PACKAGE_DIR / "data" / "topics.json"
 COMPANION_PROMPT_PATH = PACKAGE_DIR / "prompts" / "companion.md"
 ANALYSIS_PROMPT_PATH = PACKAGE_DIR / "prompts" / "analysis.md"
 

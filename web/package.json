@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/bricolage-grotesque": "^5.3.0",
     "@met4citizen/headaudio": "^1.1.0",
     "@pipecat-ai/client-js": "^1.18.0",
     "@pipecat-ai/client-react": "^1.12.0",

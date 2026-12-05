@@ -111,17 +111,6 @@ button.held { background: var(--accent-soft); }
 .page-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 24px; }
 .card-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 
-.home-stats { display: grid; gap: 12px; grid-template-columns: repeat(3, 1fr); margin-bottom: 20px; }
-.home-stats .stat {
-  display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px;
-  background: #fff; border: 1px solid var(--line); color: var(--ink-soft); text-align: left; justify-content: flex-start;
-}
-.home-stats .stat div { display: flex; flex-direction: column; }
-.home-stats .stat strong { font-size: 26px; color: #1f2430; line-height: 1.1; }
-.home-stats .stat span { font-size: 14px; }
-.home-stats .stat.lit { background: var(--sun-soft); border-color: #f5d29c; color: var(--sun); }
-.home-stats .stat-button strong { font-size: 22px; }
-@media (max-width: 560px) { .home-stats { grid-template-columns: 1fr 1fr; } .home-stats .stat-button { grid-column: 1 / -1; } }
 
 /* 家长周报 */
 .report { border-top: 1px dashed var(--line); padding-top: 16px; }
@@ -157,8 +146,7 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .chat { max-width: 760px; }
 .call {
   position: relative; height: min(76vh, 720px); min-height: 480px; border-radius: 32px; overflow: hidden;
-  background: radial-gradient(120% 90% at 50% 28%, var(--cream) 0%, var(--sand) 58%, var(--dune) 100%);
-  box-shadow: 0 24px 60px -28px rgba(90, 60, 30, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  background: var(--field, #9fd3f0);
 }
 .companion3d, .call > .portrait { position: absolute; inset: 0; margin: 0; }
 .call > .portrait { inset: 12% 14% 18%; aspect-ratio: auto; background: transparent; }
@@ -177,17 +165,6 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   font-weight: 800; font-size: 18px; color: var(--cocoa); padding: 6px 14px; border-radius: 999px; background: var(--glass);
   backdrop-filter: blur(8px);
 }
-.companion-switch { display: flex; align-items: center; gap: 8px; }
-.companion-switch button {
-  display: flex; align-items: center; gap: 8px; height: 48px; padding: 3px; border: 0; border-radius: 999px;
-  background: var(--glass); backdrop-filter: blur(8px); box-shadow: 0 6px 18px -10px rgba(90, 60, 30, 0.6);
-  transition: transform 0.15s, opacity 0.2s;
-}
-.companion-switch button:not(.on) { opacity: 0.85; }
-.companion-switch button:not(.on):hover { opacity: 1; transform: translateY(-1px); }
-.companion-switch button.on { padding-right: 14px; box-shadow: 0 0 0 3px #f2703f, 0 6px 18px -10px rgba(90, 60, 30, 0.6); }
-.companion-switch img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; background: #efe4d6; }
-.companion-switch span { font-weight: 800; font-size: 17px; color: var(--cocoa); white-space: nowrap; }
 .call-state { font-size: 14px; color: #7a6450; padding: 5px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.55); }
 button.round {
   width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 0; flex: none;
@@ -250,11 +227,121 @@ button.round.end { background: #e2604c; color: #fff; }
   .call.live { height: calc(100svh - 170px); }
   .companion3d-credit { right: 0; left: 0; text-align: center; }
   .call-bar { gap: 22px; bottom: 56px; }
-  .companion-switch { gap: 6px; }
-  .companion-switch button { height: 42px; }
-  .companion-switch img { width: 36px; height: 36px; }
-  .companion-switch span { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mic-orb, .mic-orb::before, .companion3d.loading::after { animation: none !important; }
+}
+
+/* 孩子首页：绘本平涂。伙伴色块舞台 + 今日话题卡 + 随便聊。只用平涂色块和 2px 深色描边，不用阴影、渐变、毛玻璃 */
+:root {
+  --ink: #17233b;
+  --ink-mute: #5b6578;
+  --display: "Bricolage Grotesque", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --zh: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+.chat.home {
+  max-width: none; margin: 0; padding: 0; min-height: 100svh; display: flex; flex-direction: column;
+  background: #fff; color: var(--ink); font-family: var(--zh);
+}
+.home .call {
+  flex: none; height: clamp(320px, 53.5svh, 452px); min-height: 0; border-radius: 0;
+}
+.home .companion3d { inset: auto -46px 0 auto; width: 352px; height: 352px; }
+.home .companion3d-credit { right: 54px; left: auto; bottom: 4px; color: rgba(23, 35, 59, 0.5); text-align: right; }
+.home-brand {
+  position: absolute; left: 20px; top: 18px; font-family: var(--display); font-weight: 800; font-size: 20px;
+  letter-spacing: -0.02em;
+}
+.home-name {
+  position: absolute; left: 20px; top: 74px; width: 190px; margin: 0; font-family: var(--display); font-weight: 800;
+  font-size: min(44px, calc(190px / (var(--fit, 6) * 0.6))); line-height: 0.95; letter-spacing: -0.035em;
+}
+.companion-switch { position: absolute; left: 20px; bottom: 18px; display: flex; gap: 8px; }
+.companion-switch button {
+  width: 48px; height: 48px; padding: 0; border-radius: 50%; border: 2px solid var(--ink); overflow: hidden;
+  display: block; transition: transform 0.15s;
+}
+.companion-switch button:active { transform: scale(0.94); }
+.companion-switch img { width: 60px; height: 60px; margin: -4px 0 0 -8px; display: block; }
+
+.home-panel { display: flex; flex-direction: column; padding-bottom: 20px; }
+.home-head { padding: 22px 20px 0; display: flex; align-items: baseline; justify-content: space-between; }
+.home-head h2 { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -0.01em; }
+.swipe-hint { font-size: 12px; font-weight: 500; color: var(--ink-mute); }
+.home-error { padding: 10px 20px 0; }
+.topic-row {
+  display: flex; gap: 12px; overflow-x: auto; padding: 14px 20px 4px; scrollbar-width: none;
+  scroll-snap-type: x mandatory; scroll-padding: 0 20px;
+}
+.topic-row::-webkit-scrollbar { display: none; }
+.topic-card {
+  flex: none; width: 236px; height: 176px; padding: 16px; border: 0; border-radius: 22px; color: var(--ink);
+  scroll-snap-align: start; text-align: left; font-family: var(--zh);
+  display: grid; grid-template-columns: 40px 1fr; grid-template-rows: 40px 1fr auto auto;
+  grid-template-areas: "icon label" ". ." "en en" "zh zh"; align-items: center; justify-items: start; gap: 0;
+  transition: transform 0.15s;
+}
+.topic-card:active { transform: scale(0.97); }
+.topic-card:disabled { opacity: 1; }
+.topic-icon {
+  grid-area: icon; width: 40px; height: 40px; border-radius: 50%; background: #fff; display: grid; place-items: center;
+}
+.topic-label { grid-area: label; justify-self: end; font-size: 12px; font-weight: 700; }
+.topic-en {
+  grid-area: en; font-family: var(--display); font-weight: 800; font-size: 24px; line-height: 1.05;
+  letter-spacing: -0.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.topic-zh { grid-area: zh; font-size: 13px; font-weight: 500; margin-top: 6px; }
+.home-actions { padding: 20px 20px 0; display: flex; gap: 10px; }
+.chat-free {
+  flex: 1; height: 60px; border: 0; border-radius: 30px; background: var(--ink); color: #fff; font-family: var(--zh);
+  font-size: 18px; font-weight: 900; gap: 10px;
+}
+.me-round {
+  width: 60px; height: 60px; padding: 0; border-radius: 50%; border: 2px solid var(--ink); background: #fff;
+  color: var(--ink); flex: none;
+}
+.me-pill { display: none; }
+.chat-free:active, .me-round:active, .me-pill:active { transform: scale(0.97); }
+
+/* 平板横屏和桌面：舞台占左边一整列，话题卡竖排在右边 */
+@media (min-width: 900px) {
+  .chat.home { flex-direction: row; height: 100svh; min-height: 620px; }
+  .home .call { width: min(54.25%, 760px); height: auto; }
+  .home .companion3d { inset: auto -40px 0 auto; width: min(520px, 82%); height: min(520px, 64%); }
+  .home-brand { left: 36px; top: 30px; font-size: 22px; }
+  .home-name {
+    left: 36px; top: 96px; width: 320px; font-size: min(76px, calc(320px / (var(--fit, 6) * 0.6)));
+    line-height: 0.9; letter-spacing: -0.045em;
+  }
+  .home .companion3d-credit { right: 48px; }
+  .companion-switch { left: 36px; bottom: 32px; gap: 10px; }
+  .companion-switch button { width: 60px; height: 60px; }
+  .companion-switch img { width: 76px; height: 76px; margin: -6px 0 0 -10px; }
+  .home-panel { flex: 1; min-width: 0; padding: 30px 36px; gap: 16px; overflow-y: auto; }
+  .me-pill {
+    display: flex; align-self: flex-end; height: 48px; padding: 0 18px 0 6px; border: 2px solid var(--ink);
+    border-radius: 24px; background: #fff; color: var(--ink); gap: 10px; font-size: 14px; font-weight: 900;
+  }
+  .me-initial {
+    width: 34px; height: 34px; border-radius: 50%; background: #ffd56b; display: grid; place-items: center;
+    font-family: var(--display); font-weight: 800;
+  }
+  .home-head { padding: 0; margin-top: 18px; }
+  .home-head h2 { font-size: 28px; }
+  .swipe-hint, .me-round { display: none; }
+  .home-error { padding: 0; }
+  .topic-row { flex-direction: column; overflow: visible; padding: 0; gap: 16px; }
+  .topic-card {
+    width: auto; height: 132px; padding: 20px 22px; border-radius: 24px;
+    grid-template-columns: 56px 1fr; grid-template-rows: auto auto auto; column-gap: 18px; row-gap: 4px;
+    grid-template-areas: "icon label" "icon en" "icon zh"; align-content: center;
+  }
+  .topic-icon { width: 56px; height: 56px; }
+  .topic-icon svg { width: 26px; height: 26px; }
+  .topic-label { justify-self: start; }
+  .topic-en { font-size: 28px; line-height: 1.02; -webkit-line-clamp: 1; }
+  .topic-zh { font-size: 14px; margin-top: 0; }
+  .home-actions { padding: 0; margin-top: 4px; }
+  .chat-free { height: 64px; border-radius: 32px; font-size: 19px; }
 }

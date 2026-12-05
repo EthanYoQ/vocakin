@@ -24,6 +24,7 @@ Every `line` must be the number of a **child** line, and every `quote` must be c
 - `fun_card`: if the child told a story or a funny moment, a short exaggerated English title (like "Right Teacher, Wrong Room!") and a one-sentence summary in simple English. Null if the child did not tell anything.
 - `highlight`: the child's best English sentence today, quoted exactly. Null if none.
 - `tomorrow_hook`: one short, friendly question the companion can ask at the start of the next chat, about something in the child's own life that is not finished yet (like "Did your show go well on Friday?"). Null if nothing fits.
+- `hook_zh`: the Chinese text for the "pick up from last time" card on the child's home screen, at most 12 Chinese characters, like "周五的演出怎么样了". Null when `tomorrow_hook` is null. Family members, classmates and other people may see this screen, so only name a neutral activity or thing. Give null if the hook is about anything the child might not want others to see: feelings, worries, health, family matters, fights, secrets, or a person's name.
 - `child_questions`: questions the child asked the companion in English.
 - `placement`: only when today's goal is placement. Choose L1, L2 or L3 from what the child could do, with a one-sentence reason. L1: single words and set phrases. L2: simple sentences about self and daily life, simple past. L3: tells a small story in order and answers follow-up questions. Null if there is not enough evidence or the goal is not placement.
 - `memory`: what the companion should remember to give the child reasons to talk next time.
@@ -36,7 +37,7 @@ Every `line` must be the number of a **child** line, and every `quote` must be c
 
 # When the child asks to forget something
 
-If the child says something like "don't mention it again", "forget it", "别再提了": put the related memories in `memory.delete` and related review items in `drop_reviews`. Do not use anything about that topic in `memory.add`, `new_reviews`, `fun_card`, `highlight` or `tomorrow_hook`.
+If the child says something like "don't mention it again", "forget it", "别再提了": put the related memories in `memory.delete` and related review items in `drop_reviews`. Do not use anything about that topic in `memory.add`, `new_reviews`, `fun_card`, `highlight`, `tomorrow_hook` or `hook_zh`.
 
 # Rules
 

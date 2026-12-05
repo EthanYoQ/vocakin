@@ -40,6 +40,7 @@ from ..models import (
     SessionReport,
     SkillEvidence,
     SkillGoal,
+    TITLE_ZH_MAX,
     TranscriptLine,
     UpdateMemory,
 )
@@ -133,6 +134,7 @@ class _WireAnalysis(_Wire):
     fun_card: _WireFunCard | None
     highlight: _WireQuote | None
     tomorrow_hook: str | None
+    hook_zh: str | None
     child_questions: list[_WireQuote]
     placement: _WirePlacement | None
     memory: _WireMemory
@@ -322,6 +324,9 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
     if wire.highlight and quoted(wire.highlight.line, wire.highlight.quote):
         highlight = wire.highlight.quote.strip()
     hook = (wire.tomorrow_hook or "").strip()[:200] or None
+    # 中文卡面超长就整句不用（截断会截出半句话），首页退回通用卡面
+    hook_zh = (wire.hook_zh or "").strip() if hook else ""
+    hook_zh = hook_zh if 0 < len(hook_zh) <= TITLE_ZH_MAX else None
     questions = len({q.line for q in wire.child_questions if quoted(q.line, q.quote)})
     placement: Level | None = wire.placement.level if wire.placement and isinstance(goal, PlacementGoal) else None
 
@@ -351,7 +356,7 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
         evidence=tuple(SkillEvidence(k, s) for k, s in _best(evidence).items()),
         review_checks=tuple(ReviewCheck(k, s) for k, s in _best(checks).items()),
         new_reviews=tuple(new_reviews.values()), dropped_reviews=dropped_reviews,
-        fun_card=fun_card, highlight=highlight, hook=hook, placement=placement,
+        fun_card=fun_card, highlight=highlight, hook=hook, hook_zh=hook_zh, placement=placement,
         metrics=session_metrics(session, inp.lines, questions),
     )
     return AnalysisResult(report=report, memory_ops=tuple(ops), call_name=clean_call_name(wire.call_name))

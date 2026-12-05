@@ -5,6 +5,7 @@ import {
   Check,
   Flame,
   LoaderCircle,
+  LogOut,
   MessageCircleQuestion,
   Pencil,
   Play,
@@ -212,66 +213,50 @@ function FunCardEditor({ sessionId, card }: { sessionId: number; card: NonNullab
 }
 
 /** 孩子首页的打卡条：连续天数、本月补签卡、趣事集入口。 */
-export function HomeStats({ onOpenCards, onOpenLast }: { onOpenCards: () => void; onOpenLast: () => void }) {
-  const [checkin, setCheckin] = useState<CheckinView | null>(null);
-  useEffect(() => {
-    api<CheckinView>("/api/me/checkin").then(setCheckin, () => setCheckin(null));
-  }, []);
-  if (!checkin) return null;
-  return (
-    <section className="home-stats">
-      <div className={`stat ${checkin.today_done ? "lit" : ""}`}>
-        <Flame size={28} />
-        <div>
-          <strong>{checkin.streak}</strong>
-          <span>连续天数</span>
-        </div>
-      </div>
-      <div className="stat">
-        <Ticket size={28} />
-        <div>
-          <strong>{checkin.makeup_left_this_month}</strong>
-          <span>本月补签卡</span>
-        </div>
-      </div>
-      <button className="stat stat-button" onClick={onOpenCards}>
-        <BookOpen size={28} />
-        <div>
-          <strong>趣事集</strong>
-          <span>看看收藏的趣事</span>
-        </div>
-      </button>
-      {checkin.total_days > 0 && (
-        <button className="ghost wide-button" onClick={onOpenLast}>
-          <Sparkles size={18} /> 看上次聊天的结算
-        </button>
-      )}
-      {checkin.streak_at_risk && (
-        <p className="makeup-note wide">
-          <Ticket size={18} /> 昨天没聊，今天聊完会自动用补签卡，连续不会断
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** 《趣事集》：孩子收藏的趣事卡。 */
-export function FunCardsPage({ onBack }: { onBack: () => void }) {
+/** 「我的」：趣事集，以及首页收起来的入口（上次的结算、伙伴名字、退出登录）。 */
+export function MePage(props: {
+  companion: string;
+  onBack: () => void;
+  onOpenLast: () => void;
+  onEditCompanion: () => void;
+  onLogout: () => void;
+}) {
   const [cards, setCards] = useState<KeptCardView[] | null>(null);
+  const [checkin, setCheckin] = useState<CheckinView | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     api<KeptCardView[]>("/api/me/fun-cards").then(setCards, (e) => setError(errorText(e)));
+    api<CheckinView>("/api/me/checkin").then(setCheckin, () => setCheckin(null));
   }, []);
   return (
-    <main className="page stack">
+    <main className="page stack me">
       <div className="row">
-        <button className="big" onClick={onBack}>
-          <ArrowLeft size={20} /> 回去聊天
+        <button className="big" onClick={props.onBack}>
+          <ArrowLeft size={20} /> 回首页
         </button>
-        <h2 className="page-title">
-          <BookOpen size={26} /> 我的趣事集
-        </h2>
+        <h2 className="page-title">我的</h2>
       </div>
+      <div className="row">
+        {!!checkin?.total_days && (
+          <button className="big" onClick={props.onOpenLast}>
+            <Sparkles size={20} /> 上次聊天的结算
+          </button>
+        )}
+        <button className="big" onClick={props.onEditCompanion}>
+          <Pencil size={20} /> {props.companion} 的名字和介绍
+        </button>
+        <button className="big" onClick={props.onLogout}>
+          <LogOut size={20} /> 退出登录
+        </button>
+      </div>
+      {checkin?.streak_at_risk && (
+        <p className="makeup-note">
+          <Ticket size={18} /> 昨天没聊，今天聊完会自动用补签卡，连续不会断
+        </p>
+      )}
+      <h3 className="page-title">
+        <BookOpen size={24} /> 我的趣事集
+      </h3>
       {error && <p className="error">{error}</p>}
       {cards?.length === 0 && <p className="big-text muted">还没有收藏的趣事卡。聊完天在结算页点「收进趣事集」就会出现在这里。</p>}
       <div className="card-grid">

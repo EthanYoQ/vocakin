@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import { api, type PersonaView } from "../api";
+import { companionColors } from "./registry";
 
 interface Props {
   current: string;
-  currentName: string;
   /** 换成别的伙伴；返回的 Promise 结束前按钮不可再点 */
   onSwitch: (personaId: string) => Promise<void>;
-  /** 点当前伙伴：去选择页看介绍、改名字 */
-  onEdit: () => void;
 }
 
-export function CompanionSwitcher({ current, currentName, onSwitch, onEdit }: Props) {
+/** 舞台左下角的圆形头像：只列其他伙伴，当前伙伴的名字已经是舞台上的大字。 */
+export function CompanionSwitcher({ current, onSwitch }: Props) {
   const [personas, setPersonas] = useState<PersonaView[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -19,7 +18,6 @@ export function CompanionSwitcher({ current, currentName, onSwitch, onEdit }: Pr
   }, []);
 
   const pick = async (id: string) => {
-    if (id === current) return onEdit();
     setBusy(true);
     try {
       await onSwitch(id);
@@ -30,23 +28,20 @@ export function CompanionSwitcher({ current, currentName, onSwitch, onEdit }: Pr
 
   return (
     <nav className="companion-switch" aria-label="换伙伴">
-      {personas.map((p) => {
-        const on = p.id === current;
-        return (
+      {personas
+        .filter((p) => p.id !== current)
+        .map((p) => (
           <button
             key={p.id}
-            className={on ? "on" : ""}
             disabled={busy}
             onClick={() => void pick(p.id)}
-            aria-label={on ? `${currentName}：看介绍、改名字` : `换成 ${p.default_name}`}
-            aria-pressed={on}
-            title={on ? "看介绍、改名字" : `换成 ${p.default_name}`}
+            aria-label={`换成 ${p.default_name}`}
+            title={`换成 ${p.default_name}`}
+            style={{ background: companionColors(p.id).chip }}
           >
-            <img src={`/avatars/${p.id}.webp`} alt="" />
-            {on && <span>{currentName}</span>}
+            <img src={`/avatars/${p.id}-cut.webp`} alt="" />
           </button>
-        );
-      })}
+        ))}
     </nav>
   );
 }
