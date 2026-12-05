@@ -53,6 +53,7 @@ from .models import (
     clean_call_name,
 )
 from .personas import personas
+from .voices import default_voice, is_voice, voice_for, voice_options
 from .topics import find_topic, todays_topics
 from .security import (
     KeyCipher,
@@ -107,6 +108,10 @@ class PersonaChoice(BaseModel):
     persona_name: str | None = Field(default=None, max_length=32)  # 不填就用孩子以前给它起的名字或默认名
 
 
+class VoiceChoice(BaseModel):
+    voice: str = Field(min_length=1, max_length=32)
+
+
 class ChildView(BaseModel):
     """接口返回的孩子信息，不含密码哈希和 key 密文。"""
 
@@ -133,6 +138,26 @@ class PersonaView(BaseModel):
     default_name: str
     intro_line: str
     suitable_levels: list[Level]
+
+
+class VoiceOptionView(BaseModel):
+    id: str
+    label: str
+
+
+class CompanionVoiceView(BaseModel):
+    persona_id: str
+    name: str
+    default_voice: str
+    voice: str
+
+
+class VoicesView(BaseModel):
+    """家长页「伙伴声音」：孩子当前线路可选的音色，以及每个伙伴正在用的音色。"""
+
+    provider: Provider
+    options: list[VoiceOptionView]
+    companions: list[CompanionVoiceView]
 
 
 class TopicView(BaseModel):
@@ -326,6 +351,35 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         result = await check_key(child.provider, cipher.decrypt(child.api_key_encrypted))
         return {"ok": result.ok, "message": result.message}
 
+    def voices_view(child: Child) -> VoicesView:
+        overrides = db.companion_voices(child.id, child.provider)
+        names = db.companion_names(child.id)
+        return VoicesView(
+            provider=child.provider,
+            options=[VoiceOptionView(id=v.id, label=v.label) for v in voice_options()[child.provider]],
+            companions=[
+                CompanionVoiceView(persona_id=p.id, name=names.get(p.id) or p.default_name,
+                                   default_voice=default_voice(p, child.provider),
+                                   voice=voice_for(p, child.provider, overrides))
+                for p in personas().values()
+            ],
+        )
+
+    @app.get("/api/children/{child_id}/voices")
+    def companion_voices(child: Annotated[Child, Depends(owned_child)]) -> VoicesView:
+        return voices_view(child)
+
+    @app.put("/api/children/{child_id}/voices/{persona_id}")
+    def choose_voice(persona_id: str, body: VoiceChoice, child: Annotated[Child, Depends(owned_child)]) -> VoicesView:
+        persona = personas().get(persona_id)
+        if not persona:
+            raise HTTPException(400, "没有这个伙伴")
+        if not is_voice(child.provider, body.voice):
+            raise HTTPException(400, "这条线路没有这个音色")
+        chosen = None if body.voice == default_voice(persona, child.provider) else body.voice
+        db.set_companion_voice(child.id, persona.id, child.provider, chosen)
+        return voices_view(child)
+
     # 孩子
 
     @app.get("/api/personas")
@@ -384,7 +438,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         # 断线续聊时接着刚才的话说，点的卡不算数；认不出的卡 id 按随便聊处理
         if not brief.resume:
             brief = replace(brief, topic=find_topic(child, brief, topic_id))
-        voice = persona.voice_openai if child.provider == "openai" else persona.voice_gemini
+        voice = voice_for(persona, child.provider, db.companion_voices(child.id, child.provider))
         return SessionPlan(
             child_id=child.id, persona_id=persona.id, provider=child.provider, api_key=api_key,
             instructions=build_instructions(child, persona, brief, load_micro_skills()),

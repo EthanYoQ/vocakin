@@ -111,6 +111,13 @@ CREATE TABLE IF NOT EXISTS companion_names (
     name       TEXT NOT NULL,
     PRIMARY KEY (child_id, persona_id)
 );
+CREATE TABLE IF NOT EXISTS companion_voices (
+    child_id   INTEGER NOT NULL REFERENCES children(id),
+    persona_id TEXT NOT NULL,
+    provider   TEXT NOT NULL,
+    voice      TEXT NOT NULL,
+    PRIMARY KEY (child_id, persona_id, provider)
+);
 CREATE TABLE IF NOT EXISTS fun_card_keeps (
     session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
     child_id   INTEGER NOT NULL,
@@ -353,6 +360,27 @@ class Database:
         child = self.get_child(child_id)
         assert child is not None
         return child
+
+    def companion_voices(self, child_id: int, provider: str) -> dict[str, str]:
+        """家长给这条线路选过的伙伴音色。换线路后各自保留，换回来还在。"""
+        rows = self._conn.execute(
+            "SELECT persona_id, voice FROM companion_voices WHERE child_id = ? AND provider = ?", (child_id, provider)
+        )
+        return {r["persona_id"]: r["voice"] for r in rows}
+
+    def set_companion_voice(self, child_id: int, persona_id: str, provider: str, voice: str | None) -> None:
+        """voice 为 None 就删掉覆盖值，回到伙伴默认音色，以后改默认也跟着生效。"""
+        if voice is None:
+            self._conn.execute(
+                "DELETE FROM companion_voices WHERE child_id = ? AND persona_id = ? AND provider = ?",
+                (child_id, persona_id, provider),
+            )
+            return
+        self._conn.execute(
+            """INSERT INTO companion_voices (child_id, persona_id, provider, voice) VALUES (?, ?, ?, ?)
+               ON CONFLICT (child_id, persona_id, provider) DO UPDATE SET voice = excluded.voice""",
+            (child_id, persona_id, provider, voice),
+        )
 
     def set_session_goal(self, session_id: int, goal: Goal | None) -> None:
         """微目标写在会话行上，是分析和"连续 3 次没机会"规则的唯一来源。"""
