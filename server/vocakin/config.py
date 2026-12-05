@@ -34,15 +34,16 @@ OPENAI_TRANSCRIPTION = {
               "short sentences in Mandarin Chinese. Write English in English and Mandarin in simplified Chinese characters.",
 }
 
-# 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位。
-# OpenAI 2026-12-04 用 server/tools/voice_probe.py 实测（gpt-realtime-2.1，孩子半句后停 2.5 秒再续句，每组 2 次）：
-#   semantic_vad low：0 次抢话，停顿中服务端未判定说完，说完到伙伴出声 1.9 到 2.3 秒
-#   semantic_vad medium：同样 0 次抢话，1.9 到 2.3 秒
-#   server_vad 1800ms：没出声，但 2 次都在停顿里开始生成回复，靠续句才取消，2.9 到 3.0 秒
-#   server_vad 1200ms：2 次都抢话
-# 所以保留 low。代价是孩子只说 "Wait, wait!" 这类话时，伙伴要等 4.9 到 9.6 秒才接话。
+# 自然对话模式的断句参数。孩子想词时停顿长，不能抢话；但孩子说完后也不能晾着。
+# semantic_vad 每次要么判"说完了"（约 1 秒），要么判"没说完"一直等到档位上限（low/medium/high 为 8/4/2 秒）。
+# 孩子的短答、带 um 的话约三分之一被判没说完，三档误判率相同，档位只决定每次误判要等多久。
+# 2026-12-05 voice_probe.py 实测（gpt-realtime-2.1，孩子式短答/犹豫/中式语法片段各档 18 次，想词停顿各档 2 次）：
+#   low：说完到出声最长 9.9 秒，超过 4 秒 7 次；2.5 秒停顿 0 次抢话
+#   medium：最长 5.7 秒，超过 4 秒 4 次；2.5 秒和 3.5 秒停顿都 0 次抢话
+#   high：最长 3.8 秒；但 3.5 秒停顿 2/2 抢话，2.5 秒停顿 2/2 在停顿里判定说完
+# 所以用 medium。线上发起人遇到伙伴久不接话、要再出声提醒，就是 low 的 8 秒上限。
 # 环境变量只给本机实测用（voice_probe.py --eagerness），取值 low、medium、high、auto
-OPENAI_SEMANTIC_VAD_EAGERNESS = os.environ.get("VOCAKIN_OPENAI_VAD_EAGERNESS", "low")
+OPENAI_SEMANTIC_VAD_EAGERNESS = os.environ.get("VOCAKIN_OPENAI_VAD_EAGERNESS", "medium")
 GEMINI_END_SENSITIVITY = "END_SENSITIVITY_LOW"
 GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"
 GEMINI_SILENCE_DURATION_MS = 1500  # 待实测：太短会抢话，太长孩子会以为伙伴掉线

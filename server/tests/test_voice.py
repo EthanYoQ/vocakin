@@ -50,7 +50,7 @@ def test_openai_natural_mode_uses_childs_key_model_voice_and_patient_semantic_va
     assert sp.audio.output.voice == "coral"
     td = sp.audio.input.turn_detection
     assert isinstance(td, SemanticTurnDetection)
-    assert td.type == "semantic_vad" and td.eagerness == "low"
+    assert td.type == "semantic_vad" and td.eagerness == config.OPENAI_SEMANTIC_VAD_EAGERNESS
     assert setup.user_params.user_turn_strategies is None
     sent = SessionUpdateEvent(session=sp).model_dump(exclude_none=True)
     assert sent["session"]["reasoning"] == {"effort": "minimal"}
@@ -271,7 +271,7 @@ async def test_openai_hold_pauses_server_replies_and_release_restores_them():
     updates = [e.session for e in sent if isinstance(e, SessionUpdateEvent)]
     assert [u.audio.input.turn_detection.create_response for u in updates] == [False, True]
     for u in updates:
-        assert u.audio.input.turn_detection.eagerness == "low"
+        assert u.audio.input.turn_detection.eagerness == config.OPENAI_SEMANTIC_VAD_EAGERNESS
         assert u.audio.output.voice == "coral"
         assert u.instructions == "INSTR"
         assert u.model == config.OPENAI_REALTIME_MODEL
