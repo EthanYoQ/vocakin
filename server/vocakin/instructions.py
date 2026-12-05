@@ -14,6 +14,9 @@ HELP_MESSAGES: dict[HelpKind, str] = {
     "simpler": "[Help button: simpler]",
     "start_for_me": "[Help button: start for me]",
 }
+# 孩子很久没出声，前端要暂停会话前让伙伴说的最后一句。不提问，免得孩子回来时面对一个早就过期的问题
+AWAY_MESSAGE = ("[The child has been quiet for a long time and may have stepped away. In one short, warm sentence, "
+                "say something like \"I'll be here when you're back.\" Do not ask a question.]")
 THINK_START_MESSAGE = "[Let me think]"
 THINK_STOP_MESSAGE = "[The child is ready to talk again. Listen.]"
 THINK_REPLY_MESSAGE = "[The child finished thinking. Reply to what they just said.]"

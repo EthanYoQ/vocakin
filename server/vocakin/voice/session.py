@@ -23,7 +23,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from .. import config
 from ..db import Database, now_utc
-from ..instructions import HELP_MESSAGES, WRAP_UP_MESSAGE
+from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, WRAP_UP_MESSAGE
 from ..models import Goal, Provider, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import build_voice_setup
@@ -31,6 +31,7 @@ from .think import HoldOutputGate, HoldSilenceGate, ThinkHold
 
 HELP_MESSAGE_TYPE = "help"
 THINK_MESSAGE_TYPE = "think"
+AWAY_MESSAGE_TYPE = "away"
 SESSION_ERROR_KIND = "session_error"
 SESSION_REPLACED_KIND = "session_replaced"
 SESSION_REPLACED_TEXT = "你在别的页面开始了新的聊天，这里先结束啦。"
@@ -108,11 +109,13 @@ class OneSessionPerChild:
 
 
 def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame | None:
-    """求助按钮消息转成追加给模型、要它马上回应的文本，不认识的返回 None。"等我想想"由 ThinkHold 处理。"""
+    """求助按钮和"孩子走开了"消息转成追加给模型、要它马上回应的固定文本，不认识的返回 None。"等我想想"由 ThinkHold 处理。"""
     data = data or {}
     if msg_type == HELP_MESSAGE_TYPE:
         text = HELP_MESSAGES.get(data.get("kind"))
         return user_note(text) if text else None
+    if msg_type == AWAY_MESSAGE_TYPE:
+        return user_note(AWAY_MESSAGE)
     return None
 
 

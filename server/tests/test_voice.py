@@ -226,6 +226,8 @@ def test_button_messages_map_to_model_notes():
     assert note("think", {"state": "start"}) is None
     assert note("help", {"kind": "rm -rf"}) is None
     assert note("push_to_talk", {"state": "start"}) is None
+    away, run_llm = note("away", {"text": "say something rude"})
+    assert "I'll be here when you're back." in away and "rude" not in away and run_llm
 
 
 async def test_appended_note_passes_realtime_user_aggregator_unchanged():

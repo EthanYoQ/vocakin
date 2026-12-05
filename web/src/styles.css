@@ -141,13 +141,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .legend .cal-cell { width: 16px; height: 16px; margin-left: 10px; }
 .wide-button { grid-column: 1 / -1; justify-self: start; }
 
-/* 聊天页：像和伙伴视频通话。整块舞台是伙伴，按钮只留结束、麦克风、求助三个 */
-:root { --cream: #fff8ec; --sand: #f3e3cc; --dune: #e5cfb1; --cocoa: #4a3828; --glass: rgba(255, 252, 246, 0.82); }
-.chat { max-width: 760px; }
-.call {
-  position: relative; height: min(76vh, 720px); min-height: 480px; border-radius: 32px; overflow: hidden;
-  background: var(--field, #9fd3f0);
-}
+/* 伙伴舞台：首页和通话共用，Companion3D 一直挂在 .call 里，切换页面时 3D 模型不重新加载 */
+.call { position: relative; overflow: hidden; background: var(--field, #9fd3f0); }
 .companion3d, .call > .portrait { position: absolute; inset: 0; margin: 0; }
 .call > .portrait { inset: 12% 14% 18%; aspect-ratio: auto; background: transparent; }
 .companion3d-canvas { position: absolute; inset: 0; }
@@ -158,78 +153,11 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   animation: breathe 1.6s ease-in-out infinite;
 }
 .companion3d-credit {
-  position: absolute; right: 16px; bottom: 6px; font-size: 10px; color: rgba(74, 56, 40, 0.45); pointer-events: none;
+  position: absolute; right: 16px; bottom: 6px; font-size: 10px; color: rgba(23, 35, 59, 0.5); pointer-events: none;
 }
-.call-top { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; align-items: center; gap: 8px; }
-.call-name {
-  font-weight: 800; font-size: 18px; color: var(--cocoa); padding: 6px 14px; border-radius: 999px; background: var(--glass);
-  backdrop-filter: blur(8px);
-}
-.call-state { font-size: 14px; color: #7a6450; padding: 5px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.55); }
-button.round {
-  width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 0; flex: none;
-  box-shadow: 0 6px 18px -8px rgba(90, 60, 30, 0.5); transition: transform 0.15s, background 0.2s;
-}
-button.round:active { transform: scale(0.94); }
-button.round.soft { background: var(--glass); color: var(--cocoa); backdrop-filter: blur(8px); }
-button.round.soft.on { background: var(--cocoa); color: #fff; }
-button.round.end { background: #e2604c; color: #fff; }
-.call-top button.round { width: 44px; height: 44px; }
-.call-bar {
-  position: absolute; left: 0; right: 0; bottom: 44px; display: flex; align-items: center; justify-content: center; gap: 28px;
-}
-.call-start {
-  height: 64px; padding: 0 34px; border: 0; border-radius: 999px; font-size: 20px; font-weight: 800; color: #fff;
-  background: linear-gradient(180deg, #ff9a62, #f2703f); box-shadow: 0 14px 30px -12px rgba(242, 112, 63, 0.8);
-  transition: transform 0.15s;
-}
-.call-start:active { transform: scale(0.97); }
-.mic-orb {
-  position: relative; width: 92px; height: 92px; border-radius: 50%; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 2px; color: #fff; border: 0; padding: 0;
-  background: radial-gradient(circle at 35% 30%, #5fc2a8, #2f7d6d 70%);
-  box-shadow: 0 14px 30px -12px rgba(47, 125, 109, 0.9);
-}
-.mic-orb::before {
-  content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 3px solid rgba(95, 194, 168, 0.55);
-  opacity: 0; pointer-events: none;
-}
-.mic-hint {
-  position: absolute; top: calc(100% + 8px); white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--cocoa);
-  padding: 2px 10px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(6px);
-}
-/* 轮到孩子说：麦克风呼吸、外圈扩散；伙伴在说：麦克风收小变淡 */
-.call-idle .mic-orb, .call-listening .mic-orb { animation: breathe 2.4s ease-in-out infinite; }
-.call-listening .mic-orb::before { animation: ripple 1.4s ease-out infinite; }
-.call-speaking .mic-orb, .call-thinking .mic-orb { transform: scale(0.86); filter: saturate(0.5) brightness(1.05); transition: 0.3s; }
-.mic-orb.held { transform: scale(1.08); }
 @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
-@keyframes ripple { from { opacity: 0.9; transform: scale(0.95); } to { opacity: 0; transform: scale(1.35); } }
-.call-caption {
-  position: absolute; left: 50%; bottom: 168px; transform: translateX(-50%); width: min(560px, 86%); margin: 0;
-  padding: 12px 18px; border-radius: 20px; background: var(--glass); backdrop-filter: blur(10px);
-  font-size: 19px; line-height: 1.45; color: var(--cocoa); box-shadow: 0 10px 30px -16px rgba(90, 60, 30, 0.5);
-}
-.call-caption strong { display: block; font-size: 12px; color: #a08d78; margin-bottom: 2px; }
-.call-caption.child { background: rgba(220, 239, 233, 0.9); }
-.help-tray {
-  position: absolute; right: 16px; bottom: 96px; display: flex; flex-direction: column; gap: 8px; padding: 10px;
-  border-radius: 22px; background: var(--glass); backdrop-filter: blur(12px); box-shadow: 0 16px 40px -18px rgba(90, 60, 30, 0.55);
-  animation: pop 0.25s ease-out; transform-origin: bottom right;
-}
-.help-tray button { justify-content: flex-start; border: 0; border-radius: 14px; padding: 12px 16px; font-size: 16px; background: #fff; color: var(--cocoa); }
-.help-tray button.held { background: var(--accent-soft); }
-.call-error { margin-top: 12px; text-align: center; }
-.chat .route { text-align: center; margin-top: 8px; }
-@media (max-width: 560px) {
-  .chat { padding: 12px 10px; }
-  .call { height: calc(100svh - 310px); min-height: 380px; border-radius: 26px; }
-  .call.live { height: calc(100svh - 170px); }
-  .companion3d-credit { right: 0; left: 0; text-align: center; }
-  .call-bar { gap: 22px; bottom: 56px; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .mic-orb, .mic-orb::before, .companion3d.loading::after { animation: none !important; }
+  .companion3d.loading::after { animation: none !important; }
 }
 
 /* 孩子首页：绘本平涂。伙伴色块舞台 + 今日话题卡 + 随便聊。只用平涂色块和 2px 深色描边，不用阴影、渐变、毛玻璃 */
@@ -344,4 +272,127 @@ button.round.end { background: #e2604c; color: #fff; }
   .topic-zh { font-size: 14px; margin-top: 0; }
   .home-actions { padding: 0; margin-top: 4px; }
   .chat-free { height: 64px; border-radius: 32px; font-size: 19px; }
+}
+
+/* 通话：和首页同一套绘本平涂。伙伴色块满屏，下方白色面板放「可以这样说」和四个求助按钮 */
+.chat.call-screen {
+  max-width: none; margin: 0; padding: 0; height: 100svh; min-height: 560px; display: flex; flex-direction: column;
+  background: #fff; color: var(--ink); font-family: var(--zh); overflow: hidden;
+}
+.call-screen .call { flex: 1; min-height: 0; }
+/* 伙伴站在面板上沿：舞台多伸进面板 28px，被面板的圆角盖住脚；署名要抬到面板上沿以上才看得见 */
+.call-screen .companion3d { inset: 132px 0 -28px; }
+.call-screen .call > .portrait { inset: 140px 14% 0; }
+.call-screen .companion3d-credit { bottom: 62px; right: 20px; }
+.call-top {
+  position: absolute; z-index: 1; left: 20px; right: 20px; top: 18px; display: grid;
+  grid-template-columns: 48px 1fr 48px; align-items: center;
+}
+.call-end, .call-cc {
+  width: 48px; height: 48px; padding: 0; border-radius: 50%; display: grid; place-items: center; transition: transform 0.15s;
+}
+.call-end { border: 0; background: var(--ink); color: #fff; }
+.call-cc { border: 2px solid var(--ink); background: transparent; color: var(--ink); }
+.call-cc.on { background: #fff; }
+.call-end:active, .call-cc:active { transform: scale(0.94); }
+.call-title { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.call-name {
+  font-family: var(--display); font-weight: 800; font-size: 18px; max-width: 100%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.call-state { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
+.call-state i { width: 8px; height: 8px; border-radius: 4px; background: var(--ink); }
+.call-speaking .call-state i, .call-thinking .call-state i { animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+.call-bubble {
+  position: absolute; z-index: 1; left: 20px; top: 92px; width: min(268px, calc(100% - 40px)); margin: 0;
+  padding: 14px 16px; background: #fff; border: 2px solid var(--ink); border-radius: 20px 20px 20px 6px;
+  font-family: var(--display); font-weight: 700; font-size: 19px; line-height: 1.25;
+  max-height: calc(1.25em * 4 + 32px); overflow: hidden;
+  /* 伙伴的话一边说一边变长，超出四行时裁掉前面、留住正在说的那句 */
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.call-bubble.child { left: auto; right: 20px; border-radius: 20px 20px 6px 20px; background: #ffd56b; }
+.call-bubble strong { display: block; font-family: var(--zh); font-size: 12px; font-weight: 700; margin-bottom: 2px; }
+
+.call-panel {
+  position: relative; z-index: 1; flex: none; margin-top: -28px; padding: 20px 20px 16px; background: #fff;
+  border-radius: 28px 28px 0 0; display: flex; flex-direction: column; gap: 12px;
+}
+.call-panel h2 { margin: 0; font-size: 17px; font-weight: 900; }
+.call-error { margin: 0; font-size: 14px; font-weight: 700; }
+.say-this { display: flex; flex-direction: column; gap: 12px; }
+.call-screen:not(.stuck) .say-this { display: none; }
+.say-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.say-head span { font-size: 12px; font-weight: 500; color: var(--ink-mute); }
+.say-list { display: flex; flex-direction: column; gap: 8px; }
+.say-list button {
+  height: 48px; border: 2px solid var(--ink); border-radius: 16px; background: #fff; color: var(--ink); padding: 0 14px;
+  justify-content: flex-start; gap: 12px; font-family: var(--display); font-weight: 700; font-size: 17px; text-align: left;
+  animation: rise 0.25s ease-out backwards;
+}
+.say-list button:nth-child(2) { animation-delay: 0.05s; }
+.say-list button:nth-child(3) { animation-delay: 0.1s; }
+.say-list button.on { background: #ffd56b; }
+.say-list button:active { transform: scale(0.98); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.say-idle { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink-mute); }
+.call-ptt {
+  height: 56px; border: 0; border-radius: 28px; background: var(--ink); color: #fff; font-size: 17px; font-weight: 900;
+  gap: 10px; touch-action: none; user-select: none;
+}
+.call-ptt.held { background: #2f7d6d; }
+.help-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+.help-grid button {
+  height: 64px; padding: 0 4px; border: 2px solid transparent; border-radius: 16px; background: #eef1f6;
+  color: var(--ink); flex-direction: column; gap: 4px; font-family: var(--zh); font-size: 12px; font-weight: 700;
+  touch-action: none; user-select: none; transition: transform 0.15s, background 0.2s;
+}
+.help-grid button:active { transform: scale(0.96); }
+.help-grid button.held { background: #ffd56b; }
+/* 卡住时「帮我起头」亮起提醒孩子可以按，不替她按 */
+.help-grid button.lit { background: #ffc53d; border-color: var(--ink); font-weight: 900; animation: nudge 2.4s ease-in-out 2; }
+@keyframes nudge { 0%, 100% { transform: none; } 10% { transform: scale(1.06); } 20% { transform: none; } }
+.call-route { margin: 0; font-size: 11px; color: var(--ink-mute); text-align: center; }
+.call-paused { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px; }
+.call-paused p { margin: 0; font-size: 15px; color: var(--ink-mute); }
+.call-go {
+  margin-top: 8px; height: 60px; border: 0; border-radius: 30px; background: var(--ink); color: #fff; font-size: 18px;
+  font-weight: 900; gap: 10px;
+}
+.call-go:active { transform: scale(0.97); }
+
+/* 平板横屏和桌面：和首页一样，舞台占左边一列，面板在右边 */
+@media (min-width: 900px) {
+  .chat.call-screen { flex-direction: row; min-height: 620px; }
+  .call-screen .call { flex: none; width: min(54.25%, 760px); }
+  .call-screen .companion3d { inset: 150px 0 0; }
+  .call-screen .call > .portrait { inset: 160px 12% 4%; }
+  .call-screen .companion3d-credit { bottom: 6px; right: 24px; }
+  .call-top { left: 36px; right: 36px; top: 30px; grid-template-columns: 56px 1fr 56px; }
+  .call-end, .call-cc { width: 56px; height: 56px; }
+  .call-name { font-size: 22px; }
+  .call-state { font-size: 14px; }
+  .call-bubble { left: 36px; top: 116px; width: min(420px, calc(100% - 72px)); font-size: 24px; padding: 18px 20px; }
+  .call-bubble.child { right: 36px; }
+  .call-panel {
+    flex: 1; min-width: 0; margin: 0; border-radius: 0; padding: 30px 36px; gap: 16px; justify-content: flex-end;
+    overflow-y: auto;
+  }
+  .call-panel h2 { font-size: 22px; }
+  .call-screen:not(.stuck) .say-this { display: flex; }
+  .say-this { margin-bottom: auto; margin-top: 40px; }
+  .say-head span { font-size: 14px; }
+  .say-list { gap: 12px; }
+  .say-list button { height: 64px; border-radius: 20px; font-size: 22px; padding: 0 20px; }
+  .say-idle { font-size: 16px; padding: 18px 20px; border: 2px dashed #d5dae3; border-radius: 20px; }
+  .call-ptt { height: 64px; border-radius: 32px; font-size: 19px; }
+  .help-grid { gap: 12px; }
+  .help-grid button { height: 96px; border-radius: 20px; font-size: 15px; gap: 8px; }
+  .help-grid button svg { width: 26px; height: 26px; }
+  .call-paused { margin: auto 0; }
+  .call-paused h2 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .say-list button, .help-grid button.lit, .call-state i { animation: none !important; }
 }

@@ -11,7 +11,6 @@ import {
   Captions,
   CaptionsOff,
   Hourglass,
-  LifeBuoy,
   Lightbulb,
   MessageSquarePlus,
   Mic,
@@ -19,19 +18,22 @@ import {
   Play,
   Turtle,
   UserRound,
-  X,
+  Volume2,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, api, type ChildView, errorText, type TopicView } from "../api";
-import { AVATAR_LABELS, avatarReducer, initialAvatar } from "../avatar";
+import { type AvatarKind, avatarReducer, initialAvatar } from "../avatar";
 import { Companion3D } from "../companion/Companion3D";
 import { CompanionSwitcher } from "../companion/CompanionSwitcher";
 import { companionColors } from "../companion/registry";
 import { TOPIC_COLORS, offerEndpoint, topicIcon, topicLabel } from "../topics";
 import { MePage, SettlementPage } from "./Settlement";
+import { useSayAloud } from "../sayAloud";
+import { BOT_AUDIBLE_LEVEL, type StuckEvent, initialStuck, nextDeadline, sayThisFor, stuckReducer } from "../stuck";
 import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
 
-type Phase = "ready" | "connecting" | "live" | "summary";
+// paused：孩子很久没出声，会话已结束、不再计费，点继续就重新连（服务端按断线续聊接上刚才的话）
+type Phase = "ready" | "connecting" | "live" | "paused" | "summary";
 type HelpKind = "slower" | "simpler" | "start_for_me";
 interface Line {
   speaker: "child" | "companion";
@@ -39,10 +41,14 @@ interface Line {
 }
 
 const HELP_BUTTONS: { kind: HelpKind; label: string; icon: ReactNode }[] = [
-  { kind: "slower", label: "慢一点", icon: <Turtle size={18} /> },
-  { kind: "simpler", label: "换简单点说", icon: <Lightbulb size={18} /> },
-  { kind: "start_for_me", label: "帮我起个头", icon: <MessageSquarePlus size={18} /> },
+  { kind: "slower", label: "慢一点", icon: <Turtle size={20} strokeWidth={2.25} /> },
+  { kind: "simpler", label: "说简单点", icon: <Lightbulb size={20} strokeWidth={2.25} /> },
+  { kind: "start_for_me", label: "帮我起头", icon: <MessageSquarePlus size={20} strokeWidth={2.25} /> },
 ];
+
+// 伙伴道别的话在浏览器里多播一会儿再断开，免得最后一个词被切掉；伙伴一直不开口也要按时暂停
+const GOODBYE_TAIL_MS = 1500;
+const GOODBYE_TIMEOUT_MS = 15_000;
 
 const directClient = () => new PipecatClient({ transport: new SmallWebRTCTransport(), enableMic: true });
 
@@ -50,7 +56,10 @@ async function relayClient(): Promise<PipecatClient> {
   // 只在直连失败时才加载。默认的 DailyMediaManager 会从 Daily 的 CDN 下载脚本，备用线路正是给受限网络用的，
   // 所以换成只用浏览器 getUserMedia 的 WavMediaManager，录音采样率与服务端约定的 16k 一致
   const { WavMediaManager, WebSocketTransport } = await import("@pipecat-ai/websocket-transport");
-  const transport = new WebSocketTransport({ mediaManager: new WavMediaManager(512, 16000), recorderSampleRate: 16000 });
+  const transport = new WebSocketTransport({
+    mediaManager: new WavMediaManager(512, 16000),
+    recorderSampleRate: 16000,
+  });
   return new PipecatClient({ transport, enableMic: true });
 }
 
@@ -109,14 +118,25 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   const [captionsOn, setCaptionsOn] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [avatar, dispatch] = useReducer(avatarReducer, initialAvatar);
+  const [stuck, dispatchStuck] = useReducer(stuckReducer, initialStuck);
+  const [heard, setHeard] = useState<string | null>(null);
   const [showMe, setShowMe] = useState(false);
   const [topics, setTopics] = useState<TopicView[] | null>(null);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [waveKey, setWaveKey] = useState(0);
   const greeted = useRef(false);
+  const pausing = useRef(false);
   const voice = usePipecatClientMediaTrack("audio", "bot");
   const pushToTalk = child.turn_mode === "push_to_talk";
   const ready = phase === "ready";
+  const live = phase === "live";
+  const feed = (event: UntimedStuckEvent) => dispatchStuck({ ...event, at: Date.now() } as StuckEvent);
+  const sayAloud = useSayAloud((muted) => {
+    try {
+      client?.enableMic(!muted);
+    } catch {
+      // 会话已经断开时开关麦会抛错，这时也没有需要保护的会话
+    }
+  });
 
   // 回到首页就重新取：刚聊完的会话分析结清后，第一张会换成新的悬念卡
   useEffect(() => {
@@ -131,10 +151,50 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     };
   }, [ready, child.persona_id]);
 
-  useRTVIClientEvent(RTVIEvent.UserStartedSpeaking, () => dispatch({ type: "userStartedSpeaking" }));
-  useRTVIClientEvent(RTVIEvent.UserStoppedSpeaking, () => dispatch({ type: "userStoppedSpeaking" }));
+  // 卡住计时只挂一个定时器，到下一个期限再看一眼
+  useEffect(() => {
+    const due = nextDeadline(stuck);
+    if (due === null) return;
+    const timer = setTimeout(() => dispatchStuck({ type: "tick", at: Date.now() }), Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [stuck]);
+
+  // 90 秒没出声：让伙伴道别，等它说完再暂停
+  const away = live && stuck.prompt === "away";
+  const [goodbyeDone, setGoodbyeDone] = useState(false);
+  const goodbyeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const finishGoodbyeIn = (ms: number) => {
+    clearTimeout(goodbyeTimer.current);
+    goodbyeTimer.current = setTimeout(() => setGoodbyeDone(true), ms);
+  };
+  // 只在进入道别时发一次；孩子在道别时开口，away 变回 false，这里撤掉暂停
+  useEffect(() => {
+    if (!away) return;
+    send("away", {});
+    sayAloud.stop();
+    finishGoodbyeIn(GOODBYE_TIMEOUT_MS);
+    return () => {
+      clearTimeout(goodbyeTimer.current);
+      setGoodbyeDone(false);
+    };
+  }, [away]);
+  useEffect(() => {
+    if (!away || !goodbyeDone || !client) return;
+    pausing.current = true;
+    void client.disconnect().catch(() => {});
+  }, [away, goodbyeDone, client]);
+
+  useRTVIClientEvent(RTVIEvent.UserStartedSpeaking, () => {
+    dispatch({ type: "userStartedSpeaking" });
+    feed({ type: "childStarted" });
+  });
+  useRTVIClientEvent(RTVIEvent.UserStoppedSpeaking, () => {
+    dispatch({ type: "userStoppedSpeaking" });
+    feed({ type: "childStopped" });
+  });
   useRTVIClientEvent(RTVIEvent.BotStartedSpeaking, () => {
     dispatch({ type: "botStartedSpeaking" });
+    feed({ type: "botStarted" });
     // 每次会话的开场白挥一次手
     if (!greeted.current) {
       greeted.current = true;
@@ -142,7 +202,15 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     }
     setLines((ls) => [...ls, { speaker: "companion", text: "" }]);
   });
-  useRTVIClientEvent(RTVIEvent.BotStoppedSpeaking, () => dispatch({ type: "botStoppedSpeaking" }));
+  useRTVIClientEvent(RTVIEvent.BotStoppedSpeaking, () => {
+    dispatch({ type: "botStoppedSpeaking" });
+    feed({ type: "botStopped" });
+    if (away) finishGoodbyeIn(GOODBYE_TAIL_MS);
+  });
+  // 服务端说"伙伴说完了"时，音频可能还在浏览器里播；以浏览器里测到的音量为准
+  useRTVIClientEvent(RTVIEvent.ClientBotAudioLevel, (level: number) => {
+    if (level > BOT_AUDIBLE_LEVEL) feed({ type: "botAudible" });
+  });
   useRTVIClientEvent(RTVIEvent.UserTranscript, (data) => {
     if (data.final) setLines((ls) => [...ls, { speaker: "child", text: data.text }]);
   });
@@ -167,18 +235,23 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     if (closed === null) return;
     setError((prev) => prev || closed || `语音服务出错：${text}`);
   });
-  // 聊过天才进结算页；连接没建起来就回到首页
+  // 聊过天才进结算页；连接没建起来就回到首页；因为孩子走开而断开的停在暂停页
   useRTVIClientEvent(RTVIEvent.Disconnected, () => {
     if (phase === "connecting") return;
-    setPhase((p) => (p === "live" ? "summary" : "ready"));
+    const paused = pausing.current;
+    pausing.current = false;
+    setPhase((p) => (p !== "live" ? "ready" : paused ? "paused" : "summary"));
     dispatch({ type: "sessionEnded" });
+    dispatchStuck({ type: "reset" });
+    sayAloud.stop();
   });
 
   const start = async (topic: string | null = null) => {
     if (!client) return;
     setError("");
     setLines([]);
-    setHelpOpen(false);
+    setHeard(null);
+    dispatchStuck({ type: "reset" });
     greeted.current = false;
     setPhase("connecting");
     try {
@@ -214,8 +287,9 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   };
 
   const stop = () => client?.disconnect();
-  const send = (type: string, data: Record<string, string>) => client?.sendClientMessage(type, data);
-  const live = phase === "live";
+  function send(type: string, data: Record<string, string>) {
+    client?.sendClientMessage(type, data);
+  }
   const name = child.persona_name ?? "伙伴";
 
   if (phase === "summary") {
@@ -239,9 +313,14 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   const help = (kind: HelpKind) => {
     send("help", { kind });
     dispatch({ type: "helpPressed" });
-    setHelpOpen(false);
   };
   const lastLine = lines.filter((l) => l.text.trim()).at(-1);
+  const showSayThis = live && stuck.prompt === "stuck";
+  const sayThis = (text: string) => {
+    setHeard(text);
+    feed({ type: "tapped" });
+    sayAloud.say(text);
+  };
 
   const switchCompanion = async (personaId: string) => {
     try {
@@ -257,7 +336,7 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   const field = { "--field": companionColors(child.persona_id ?? "").field } as CSSProperties;
 
   return (
-    <main className={ready ? "chat home" : "page chat"} style={field}>
+    <main className={ready ? "chat home" : `chat call-screen ${showSayThis ? "stuck" : ""}`} style={field}>
       <section className={`call call-${avatar.kind} ${live ? "live" : ""}`}>
         <Companion3D
           personaId={child.persona_id ?? ""}
@@ -276,98 +355,42 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
           </>
         ) : (
           <header className="call-top">
-            <span className="call-name">{name}</span>
-            {live && <span className="call-state">{AVATAR_LABELS[avatar.kind]}</span>}
-            <span className="spacer" />
             <button
-              className="round soft"
+              className="call-end"
+              onClick={phase === "paused" ? () => setPhase("summary") : stop}
+              aria-label="结束聊天"
+              title="结束聊天"
+            >
+              <PhoneOff size={22} strokeWidth={2.25} />
+            </button>
+            <div className="call-title">
+              <span className="call-name">{name}</span>
+              <span className="call-state">
+                <i />
+                {live ? CALL_STATE[avatar.kind] : phase === "paused" ? "在等你回来" : "正在接通"}
+              </span>
+            </div>
+            <button
+              className={`call-cc ${captionsOn ? "on" : ""}`}
               onClick={() => setCaptionsOn((on) => !on)}
-              aria-label={captionsOn ? "关字幕" : "开字幕"}
+              aria-pressed={captionsOn}
+              aria-label={captionsOn ? "字幕已打开" : "字幕已关闭"}
               title={captionsOn ? "关字幕" : "开字幕"}
             >
-              {captionsOn ? <CaptionsOff size={20} /> : <Captions size={20} />}
+              {captionsOn ? <Captions size={22} strokeWidth={2.25} /> : <CaptionsOff size={22} strokeWidth={2.25} />}
             </button>
           </header>
         )}
 
         {captionsOn && lastLine && !ready && (
-          <p className={`call-caption ${lastLine.speaker}`}>
-            <strong>{lastLine.speaker === "child" ? (child.call_name ?? child.nickname) : name}</strong>
+          <p className={`call-bubble ${lastLine.speaker}`} lang="en">
+            {lastLine.speaker === "child" && <strong>{child.call_name ?? child.nickname}</strong>}
             {lastLine.text}
           </p>
         )}
-
-        {helpOpen && live && (
-          <div className="help-tray" role="menu">
-            {HELP_BUTTONS.map((b) => (
-              <button key={b.kind} role="menuitem" onClick={() => help(b.kind)}>
-                {b.icon} {b.label}
-              </button>
-            ))}
-            <HoldButton
-              disabled={false}
-              onPress={() => {
-                send("think", { state: "start" });
-                dispatch({ type: "thinkPressed" });
-              }}
-              onRelease={() => {
-                send("think", { state: "stop" });
-                dispatch({ type: "thinkReleased" });
-              }}
-            >
-              <Hourglass size={18} /> 按住：等我想想
-            </HoldButton>
-          </div>
-        )}
-
-        {!ready && (
-          <footer className="call-bar">
-            {live ? (
-              <>
-                <button key="end" className="round end" onClick={stop} aria-label="结束" title="结束">
-                  <PhoneOff size={22} />
-                </button>
-                {pushToTalk ? (
-                  <HoldButton
-                    className="mic-orb"
-                    disabled={false}
-                    onPress={() => {
-                      send("push_to_talk", { state: "start" });
-                      dispatch({ type: "userStartedSpeaking" });
-                    }}
-                    onRelease={() => {
-                      send("push_to_talk", { state: "stop" });
-                      dispatch({ type: "userStoppedSpeaking" });
-                    }}
-                  >
-                    <Mic size={30} />
-                    <span className="mic-hint">按住说话</span>
-                  </HoldButton>
-                ) : (
-                  <div className="mic-orb" aria-label="麦克风已打开，直接说就行">
-                    <Mic size={30} />
-                    <span className="mic-hint">直接说就行</span>
-                  </div>
-                )}
-                <button
-                  className={`round soft ${helpOpen ? "on" : ""}`}
-                  onClick={() => setHelpOpen((o) => !o)}
-                  aria-label="需要帮忙"
-                  title="需要帮忙"
-                >
-                  {helpOpen ? <X size={22} /> : <LifeBuoy size={22} />}
-                </button>
-              </>
-            ) : (
-              <button className="call-start" disabled>
-                <Play size={22} /> 正在接通
-              </button>
-            )}
-          </footer>
-        )}
       </section>
 
-      {ready && (
+      {ready ? (
         <section className="home-panel">
           <button className="me-pill" onClick={() => setShowMe(true)} aria-label="我的：趣事集和设置">
             <span className="me-initial">{meInitial}</span>我的
@@ -410,12 +433,110 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
             </button>
           </div>
         </section>
+      ) : (
+        <section className="call-panel">
+          {error && <p className="error call-error">{error}</p>}
+          {phase === "paused" ? (
+            <div className="call-paused">
+              <h2>先休息一下</h2>
+              <p>{name} 在这儿等你，想聊了就点一下。</p>
+              <button className="call-go" onClick={() => void start()}>
+                <Play size={22} strokeWidth={2.25} /> 继续聊
+              </button>
+            </div>
+          ) : (
+            <>
+              {live && (
+                <div className="say-this">
+                  <div className="say-head">
+                    <h2>可以这样说</h2>
+                    <span>{sayAloud.canSpeak ? "点一下听，再跟着念" : "照着念给伙伴听"}</span>
+                  </div>
+                  {showSayThis ? (
+                    <div className="say-list">
+                      {sayThisFor(child.level).map((text) => (
+                        <button
+                          key={text}
+                          className={heard === text ? "on" : ""}
+                          lang="en"
+                          onClick={() => sayThis(text)}
+                        >
+                          {sayAloud.canSpeak && <Volume2 size={20} strokeWidth={2.25} />}
+                          {text}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="say-idle">不知道怎么接也没关系，安静一会儿，这里会出现几句可以说的话。</p>
+                  )}
+                </div>
+              )}
+              {pushToTalk && (
+                <HoldButton
+                  className="call-ptt"
+                  disabled={!live}
+                  onPress={() => {
+                    send("push_to_talk", { state: "start" });
+                    dispatch({ type: "userStartedSpeaking" });
+                    feed({ type: "holdStarted", hold: "ptt" });
+                  }}
+                  onRelease={() => {
+                    send("push_to_talk", { state: "stop" });
+                    dispatch({ type: "userStoppedSpeaking" });
+                    feed({ type: "holdEnded", hold: "ptt" });
+                  }}
+                >
+                  <Mic size={22} strokeWidth={2.25} /> 按住说话
+                </HoldButton>
+              )}
+              <div className="help-grid">
+                {HELP_BUTTONS.map((b) => (
+                  <button
+                    key={b.kind}
+                    className={b.kind === "start_for_me" && showSayThis ? "lit" : ""}
+                    disabled={!live}
+                    onClick={() => help(b.kind)}
+                  >
+                    {b.icon}
+                    {b.label}
+                  </button>
+                ))}
+                <HoldButton
+                  disabled={!live}
+                  onPress={() => {
+                    send("think", { state: "start" });
+                    dispatch({ type: "thinkPressed" });
+                    feed({ type: "holdStarted", hold: "think" });
+                  }}
+                  onRelease={() => {
+                    send("think", { state: "stop" });
+                    dispatch({ type: "thinkReleased" });
+                    feed({ type: "holdEnded", hold: "think" });
+                  }}
+                >
+                  <Hourglass size={20} strokeWidth={2.25} />
+                  按住想想
+                </HoldButton>
+              </div>
+            </>
+          )}
+          {live && route && <p className="call-route">语音线路：{ROUTE_LABEL[route]}</p>}
+        </section>
       )}
-      {error && !ready && <p className="error call-error">{error}</p>}
-      {live && route && <p className="muted route">语音线路：{ROUTE_LABEL[route]}</p>}
     </main>
   );
 }
+
+type UntimedStuckEvent = StuckEvent extends infer E ? (E extends { at: number } ? Omit<E, "at"> : never) : never;
+
+// 通话顶部的状态只分三种，孩子看得懂：伙伴在听、在想、在说
+const CALL_STATE: Record<AvatarKind, string> = {
+  idle: "在听你说",
+  listening: "在听你说",
+  thinking: "在想",
+  encouraging: "在想",
+  speaking: "在说",
+};
 
 // 拼起来的英文名（BengBeng）在大写处允许折行，稿子里就是 Beng / Beng 两行
 function breakableName(name: string): ReactNode {
