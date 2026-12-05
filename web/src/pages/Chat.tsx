@@ -59,6 +59,17 @@ export function ChatPage({ child, onChangePersona }: { child: ChildView; onChang
     swapped.current?.();
     swapped.current = null;
   }, [client]);
+  // 离开聊天页（点"退出"、换页面、关标签页）时结束会话，否则服务端会话和伙伴声音会在后台继续
+  const current = useRef(client);
+  current.current = client;
+  useEffect(() => {
+    const end = () => void current.current.disconnect().catch(() => {});
+    window.addEventListener("pagehide", end);
+    return () => {
+      window.removeEventListener("pagehide", end);
+      end();
+    };
+  }, []);
   const switchClient = useCallback<SwitchClient>(
     (next) =>
       new Promise((resolve) => {

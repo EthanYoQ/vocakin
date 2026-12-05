@@ -11,3 +11,5 @@ ts	phase	decision	why	evidence	result
 2026-12-04T16:42:06Z	merge	合并 infra/transport-deploy 到 main，解决 3 处冲突，并把 /api/ws 的 plan_session 改为带会前 brief	两条分支并行开发；文字合并发现不了 ws 入口的签名变化	merge commit；撤掉修复时 test_ws 2 失败	120 pytest + 18 vitest + build 通过
 2026-12-05T01:50:06Z	deploy	首次上线 vocakin.orz.md（241d502）	本机构建镜像经 ssh 传到服务器，服务器不编译	https /api/health 返回 ok:true；证书到期 2027-03-05；同机其他站点状态码与各自配置一致（ai/birthday 410 为 10 月起自身配置）；容器空闲 124MiB，主机 available 464→345MB	pass
 2026-12-05T01:53:28Z	deploy	mem_limit 400m + 1GB swap（发起人同意）	防止 OOM 波及同机站点	容器上限 419430400 字节；空闲 129.8MiB；swap 1023MB 已启用并写入 fstab；https 健康 ok	pass
+2026-12-05T02:22:31Z	redesign-proto	伙伴形态：写实3D(TalkingHead+mpfb.glb)被否，改 2D 卡通代码绑定角色	发起人：写实3D惊悚会吓到孩子；不愿付费数字人	原型 scratchpad/proto3d/cartoon.html：HeadAudio(MIT)按真实语音驱动嘴型、眨眼、眼神、呼吸、点头、挥手、得星大笑，自检截图通过；Rocketbox/MPFB 质量不达标	pending-user
+2026-12-05T02:28:44Z	bug-fix	离开聊天页（退出、换页、关标签）时断开语音会话	发起人反馈退出网页后语音残留	本地实测：旧代码点退出后 20 秒服务端会话仍未结束；修复后 0.2 秒内 ICE closed、会话 1 结束	pass
