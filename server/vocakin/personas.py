@@ -6,7 +6,8 @@ from functools import cache
 from pathlib import Path
 
 from .config import PERSONAS_PATH
-from .models import LEVELS, CompanionStory, Persona
+from .models import LEVELS, PROVIDERS, CompanionStory, Persona
+from .voices import default_voice, is_voice
 
 STORY_LEVELS = (2, 3, 4, 5, 6)
 # 小故事家长都能看到，不能和孩子之间有"只有我们知道"的秘密（docs/design-gamification.md 第 2 节）
@@ -36,7 +37,11 @@ def load_personas(path: Path = PERSONAS_PATH) -> dict[str, Persona]:
         stories = tuple(sorted((_story(item["id"], s) for s in item["stories"]), key=lambda s: s.level))
         if tuple(s.level for s in stories) != STORY_LEVELS:
             raise ValueError(f"角色 {item['id']} 要有 Lv2 到 Lv6 各一个小故事")
-        personas[item["id"]] = Persona(**{**item, "suitable_levels": levels, "stories": stories})
+        persona = Persona(**{**item, "suitable_levels": levels, "stories": stories})
+        for provider in PROVIDERS:
+            if not is_voice(provider, default_voice(persona, provider)):
+                raise ValueError(f"角色 {persona.id} 的 {provider} 默认音色不在 data/voices.json 里")
+        personas[persona.id] = persona
     return personas
 
 
