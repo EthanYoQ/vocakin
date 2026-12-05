@@ -600,3 +600,14 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .friend-rows { display: flex; flex-direction: column; gap: 12px; }
 .friend-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: #faf8f4; }
 .story-line { padding-left: 4px; font-size: 14px; }
+
+/* 2D 伙伴：正方形帧图贴着舞台下沿居中，按舞台的短边缩放，耳朵不会被裁掉 */
+.companion-sprite .companion3d-canvas { container-type: size; }
+.sprite-stage {
+  position: absolute; left: 50%; bottom: 0; width: min(100cqw, 100cqh); aspect-ratio: 1;
+  translate: -50% 0; transform-origin: 50% 92%;
+}
+.sprite-stage img { position: absolute; display: block; pointer-events: none; user-select: none; }
+.sprite-stage .sprite-base { inset: 0; width: 100%; height: 100%; }
+.companion-sprite.loading .sprite-stage { opacity: 0; }
+.companion-sprite.ready .sprite-stage { opacity: 1; transition: opacity 0.25s; }

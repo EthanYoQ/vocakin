@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { AvatarKind } from "../avatar";
 import { PersonaPortrait } from "../Portrait";
-import { companionFor } from "./registry";
+import { CompanionSprite } from "./CompanionSprite";
+import { companionFor, spriteFor } from "./registry";
 import type { CompanionStage } from "./stage";
 
 interface Props {
@@ -19,6 +20,7 @@ const loadStage = () => import("./stage").then((m) => m.CompanionStage);
 
 export function Companion3D({ personaId, label, state, voice, waveKey }: Props) {
   const rig = companionFor(personaId);
+  const sprite = spriteFor(personaId);
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CompanionStage | null>(null);
   const [failed, setFailed] = useState(false);
@@ -48,6 +50,7 @@ export function Companion3D({ personaId, label, state, voice, waveKey }: Props) 
     if (waveKey) stage?.wave();
   }, [stage, waveKey]);
 
+  if (sprite) return <CompanionSprite rig={sprite} label={label} state={state} voice={voice} waveKey={waveKey} />;
   // 没有 3D 模型的角色，或者设备不支持 WebGL，就退回立绘
   if (!rig || failed) return <PersonaPortrait personaId={personaId} label={label} state={state} />;
   return (

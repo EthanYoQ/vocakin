@@ -1,5 +1,5 @@
-// 3D 伙伴注册表：每个角色的模型文件、骨骼轴向差异和署名。
-// 模型由 Codex+Blender 转换（见 docs/decisions.md），统一有 15 个 viseme_* 口型和同一套 Mixamo 风格骨骼名。
+// 伙伴注册表。3D 角色登记模型文件、骨骼轴向差异和署名；2D 角色登记帧图目录和局部帧的位置。
+// 3D 模型由 Codex+Blender 转换（见 docs/decisions.md），统一有 15 个 viseme_* 口型和同一套 Mixamo 风格骨骼名。
 
 type Euler3 = readonly [number, number, number];
 
@@ -29,20 +29,31 @@ export const COMPANIONS = {
     frameBottom: "Hips",
     credit: SPRITE_CREDIT,
   },
-  bengbeng: {
-    model: "/companions/bengbeng.glb",
-    wave: { arm: [-1.45, 0, 0.45], fore: [-1.0, 0, 0], sway: [0, 0, 0.3] },
-    frameBottom: "Chest",
-    tail: [0, 0, 1],
-    credit: '基于 "Blue Husky" by Smafams（CC-BY-4.0）',
-  },
 } as const satisfies Record<string, CompanionRig>;
 
-export type CompanionId = keyof typeof COMPANIONS;
+type Box = readonly [x: number, y: number, w: number, h: number];
+
+export interface SpriteRig {
+  /** 帧图目录：base.webp 是抠好背景的整张底图，其余是嘴、眼的局部帧 */
+  dir: string;
+  /** 底图边长（像素），局部帧的位置按它换算 */
+  size: number;
+  /** mouth_mid / mouth_open / mouth_o 三张嘴型帧在底图上的位置 */
+  mouth: Box;
+  /** eyes_closed / eyes_happy 两张眼睛帧在底图上的位置 */
+  eyes: Box;
+}
+
+// 帧图由 tools/companion2d 的脚本生成，见 docs/decisions.md
+const SPRITES: Record<string, SpriteRig> = {
+  bengbeng: { dir: "/companions/bengbeng/", size: 1024, mouth: [336, 646, 400, 378], eyes: [310, 440, 414, 176] },
+};
 
 export function companionFor(personaId: string): CompanionRig | null {
   return (COMPANIONS as Record<string, CompanionRig>)[personaId] ?? null;
 }
+
+export const spriteFor = (personaId: string): SpriteRig | null => SPRITES[personaId] ?? null;
 
 // 首页舞台的平涂底色（field）和切换按钮的浅色底（chip）。没登记的角色用 BengBeng 的配色
 const COLORS: Record<string, { field: string; chip: string }> = {
