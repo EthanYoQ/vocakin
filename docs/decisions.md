@@ -24,3 +24,4 @@
 | 2026-12-05 | WebRTC UDP 端口限定在 40000-40100：代理 aioice 模块看到的 asyncio，端口 0 改为在范围内逐个尝试 | aioice 0.15 绑定 (address, 0)，aiortc 和 pipecat 都没有端口配置。替代方案单端口 TURN（coturn）要多维护一个服务和凭据，内存也更紧 | aioice 提供端口范围参数，或换掉 aiortc |
 | 2026-12-05 | 容器用 host 网络，应答 SDP 的 IPv4 host 候选改写为 VOCAKIN_PUBLIC_IP | 101 个 UDP 端口映射要起同样多的 docker-proxy，还多一层 NAT；轻量服务器网卡只有内网地址，公网 IP 是 1:1 NAT | 服务器能直接看到公网地址 |
 | 2026-12-05 | 证书用 certbot certonly --webroot，nginx 只写一个带标记的站点文件 | --nginx 会改配置文件；宿主机 nginx 承载多个站点，nginx -t 不通过必须恢复原样 | 无 |
+| 2026-12-05 | 容器内存上限 700m 降为 400m；服务器加 1 GB swap 文件（swappiness 保持 0，只在内存将尽时动用） | 服务器无 swap、可用内存约 345 MB，700m 上限比剩余内存还大，满载时内核可能杀掉同机其他站点的 node 进程。400m 让超限只重启 VocaKin。单场对话本机实测峰值 230 MiB，余量够 3 到 5 个孩子同时在线（估算） | 试点出现容器因超限重启，或同时在线人数需要更多 |

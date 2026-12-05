@@ -22,7 +22,7 @@ services:
       VOCAKIN_DATA_DIR: /data
     volumes:
       - ${VOCAKIN_HOME:-/opt/vocakin}/data:/data
-    mem_limit: 700m
+    mem_limit: 400m
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8770/api/health', timeout=3)"]

@@ -8,3 +8,6 @@ ts	phase	decision	why	evidence	result
 2026-12-04T15:58:13Z	design	学习闭环以候选 B 为基座，嫁接 A 的 10 分钟内接着聊；裁决 10 个开放问题	两个独立候选核心形状一致（不可变报告、推导进度、mem0 infer=False、发件箱、会后删）；B 边界校验更严	docs/architecture/learning-loop.md	decided
 2026-12-04T16:33:58Z	infra	部署分支复核通过（64+14 测试、无 key、deploy.sh 只写自己的站点文件）；放行 UDP 40000-40100	WebRTC 端口已限定在该范围；用户授权部署	infra/transport-deploy 61d032d；FirewallId 1b672859	verified；合并等学习闭环提交完成
 2026-12-04T16:33:58Z	infra	记下风险：直连路径依赖 c.daily.co 的脚本，大陆可能不可达，每次多等约 8 秒才走备用	大陆孩子是目标用户	子代理报告 1 项	open，合并后做只用 getUserMedia 的媒体管理器
+2026-12-04T16:42:06Z	merge	合并 infra/transport-deploy 到 main，解决 3 处冲突，并把 /api/ws 的 plan_session 改为带会前 brief	两条分支并行开发；文字合并发现不了 ws 入口的签名变化	merge commit；撤掉修复时 test_ws 2 失败	120 pytest + 18 vitest + build 通过
+2026-12-05T01:50:06Z	deploy	首次上线 vocakin.orz.md（241d502）	本机构建镜像经 ssh 传到服务器，服务器不编译	https /api/health 返回 ok:true；证书到期 2027-03-05；同机其他站点状态码与各自配置一致（ai/birthday 410 为 10 月起自身配置）；容器空闲 124MiB，主机 available 464→345MB	pass
+2026-12-05T01:53:28Z	deploy	mem_limit 400m + 1GB swap（发起人同意）	防止 OOM 波及同机站点	容器上限 419430400 字节；空闲 129.8MiB；swap 1023MB 已启用并写入 fstab；https 健康 ok	pass
