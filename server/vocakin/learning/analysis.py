@@ -45,6 +45,7 @@ from ..models import (
     UpdateMemory,
 )
 from .progress import EVIDENCE_RANK, english_counts, review_key
+from .stars import long_sentence
 
 MAX_EXPRESSION_WORDS = 8
 MAX_MEMORY_ADDS = 5
@@ -139,6 +140,8 @@ class _WireAnalysis(_Wire):
     placement: _WirePlacement | None
     memory: _WireMemory
     call_name: str | None
+    long_sentence: _WireQuote | None
+    own_question: _WireQuote | None
 
 
 @dataclass(frozen=True)
@@ -328,6 +331,12 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
     hook_zh = (wire.hook_zh or "").strip() if hook else ""
     hook_zh = hook_zh if 0 < len(hook_zh) <= TITLE_ZH_MAX else None
     questions = len({q.line for q in wire.child_questions if quoted(q.line, q.quote)})
+    long = None
+    if wire.long_sentence and quoted(wire.long_sentence.line, wire.long_sentence.quote):
+        long = long_sentence(inp.lines, wire.long_sentence.line - 1, wire.long_sentence.quote, inp.level)
+    own_question = None
+    if wire.own_question and quoted(wire.own_question.line, wire.own_question.quote):
+        own_question = wire.own_question.quote.strip()
     placement: Level | None = wire.placement.level if wire.placement and isinstance(goal, PlacementGoal) else None
 
     deletes = list(dict.fromkeys(memories[d.ref].id for d in wire.memory.delete if d.ref in memories))
@@ -359,5 +368,6 @@ def parse_analysis(raw: str, inp: AnalysisInput, session: Session, tz: tzinfo) -
         fun_card=fun_card, highlight=highlight, hook=hook, hook_zh=hook_zh, placement=placement,
         metrics=session_metrics(session, inp.lines, questions),
     )
-    return AnalysisResult(report=report, memory_ops=tuple(ops), call_name=clean_call_name(wire.call_name))
+    return AnalysisResult(report=report, memory_ops=tuple(ops), call_name=clean_call_name(wire.call_name),
+                          long_sentence=long, own_question=own_question)
 

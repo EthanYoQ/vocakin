@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Eye, Target, TrendingUp } from "lucide-react";
+import { BookHeart, ChevronLeft, ChevronRight, Eye, Star, Target, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type CheckinView, type EvidenceState, errorText, type WeeklyView } from "../api";
+import { api, type CheckinView, type EvidenceState, errorText, type ParentStarsView, type WeeklyView } from "../api";
 import { calendarCells } from "../checkin";
+import { LEVEL_TITLE, STAR_TITLE } from "../friendship";
 
 const STATE_LABEL: Record<EvidenceState, string> = {
   independent: "独立说出",
@@ -16,7 +17,7 @@ function shiftWeek(monday: string, weeks: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** 一个孩子的周报和打卡日历。接口只给技能名和数字，没有聊天原文。 */
+/** 一个孩子的周报、打卡日历、星星和伙伴。周报和打卡只有技能名和数字；星星带着孩子拿星时说的那句话。 */
 export function ChildReport({ childId }: { childId: number }) {
   const [week, setWeek] = useState<string | null>(null);
   const [report, setReport] = useState<WeeklyView | null>(null);
@@ -114,7 +115,68 @@ export function ChildReport({ childId }: { childId: number }) {
         <span className="cal-cell practiced" /> 练过 <span className="cal-cell made_up" /> 补签
         <span className="cal-cell missed" /> 没练
       </p>
+      <ChildStars childId={childId} />
     </div>
+  );
+}
+
+/** 每天的星星和对应的那句话、每位伙伴的好友等级、已解锁小故事的全文。 */
+function ChildStars({ childId }: { childId: number }) {
+  const [view, setView] = useState<ParentStarsView | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<ParentStarsView>(`/api/children/${childId}/stars`).then(setView, (e) => setError(errorText(e)));
+  }, [childId]);
+  if (error) return <p className="error">{error}</p>;
+  if (!view) return null;
+  return (
+    <>
+      <h4>
+        <Star size={18} /> 每日星星（最近 14 天）
+      </h4>
+      <p className="muted">每天最多 3 颗，不按聊天时长给。开口星：回答伙伴 5 次；长句星：自己说出一句长句；好奇星：主动问伙伴一个问题。</p>
+      {view.days.length === 0 ? (
+        <p className="muted">最近 14 天还没有拿到星星。</p>
+      ) : (
+        <ul className="star-days">
+          {view.days.map((d) => (
+            <li key={d.day}>
+              <strong>{d.day}</strong>
+              <ul>
+                {d.stars.map((s) => (
+                  <li key={s.kind}>
+                    <span className="tag">{STAR_TITLE[s.kind]}</span>{" "}
+                    {s.kind === "speak" ? `回答了 ${s.count} 次` : <q lang="en">{s.quote}</q>}
+                    {s.persona_name && <span className="muted"> · 和 {s.persona_name}</span>}
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h4>
+        <BookHeart size={18} /> 伙伴等级与小故事
+      </h4>
+      <div className="friend-rows">
+        {view.friends.map((f) => (
+          <div key={f.persona_id} className="friend-row">
+            <p>
+              <strong>{f.name}</strong> Lv{f.level} {LEVEL_TITLE[f.level]}，{f.points} 点
+              {f.next_at === null ? "（已满级）" : `，再 ${f.next_at - f.points} 点升级`}，已解锁 {f.stories.length}/
+              {f.story_total} 个小故事
+            </p>
+            {f.stories.map((s) => (
+              <p key={s.level} className="story-line">
+                <span className="tag">Lv{s.level}</span> <span lang="en">{s.en}</span>
+                <br />
+                <span className="muted">{s.zh}</span>
+              </p>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 

@@ -51,6 +51,7 @@ class SessionPlan:
     remaining_seconds: int
     goal: Goal
     opening: str  # 开场时追加给模型的那条说明：接上次的悬念、接着聊，或普通问候
+    story_level: int | None = None  # 开场讲的小故事；记在会话行上，伙伴开过口才算讲过
 
 
 class SessionHandle:
@@ -156,7 +157,7 @@ async def run_session(transport: BaseTransport, plan: SessionPlan, db: Database,
 
 
 async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database, handle: SessionHandle) -> None:
-    session = db.start_session(plan.child_id, now_utc(), plan.persona_id)
+    session = db.start_session(plan.child_id, now_utc(), plan.persona_id, plan.story_level)
     db.set_session_goal(session.id, plan.goal)
     recorder = TranscriptRecorder(
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),

@@ -21,13 +21,14 @@ import {
   Volume2,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ApiError, api, type ChildView, errorText, type TopicView } from "../api";
+import { ApiError, api, type ChildView, errorText, type MyStarsView, type TopicView } from "../api";
 import { type AvatarKind, avatarReducer, initialAvatar } from "../avatar";
 import { Companion3D } from "../companion/Companion3D";
 import { CompanionSwitcher } from "../companion/CompanionSwitcher";
 import { companionColors } from "../companion/registry";
 import { TOPIC_COLORS, offerEndpoint, topicIcon, topicLabel } from "../topics";
 import { MePage, SettlementPage } from "./Settlement";
+import { FriendBadge, TodayStars } from "../Stars";
 import { useSayAloud } from "../sayAloud";
 import { BOT_AUDIBLE_LEVEL, type StuckEvent, initialStuck, nextDeadline, sayThisFor, stuckReducer } from "../stuck";
 import { ROUTE_LABEL, type Route, connectWithFallback, relayCloseText, relayUrl } from "../voiceRoute";
@@ -122,6 +123,7 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   const [heard, setHeard] = useState<string | null>(null);
   const [showMe, setShowMe] = useState(false);
   const [topics, setTopics] = useState<TopicView[] | null>(null);
+  const [stars, setStars] = useState<MyStarsView | null>(null);
   const [waveKey, setWaveKey] = useState(0);
   const greeted = useRef(false);
   const pausing = useRef(false);
@@ -145,6 +147,10 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     api<TopicView[]>("/api/me/topics").then(
       (cards) => alive && setTopics(cards),
       () => alive && setTopics([]),
+    );
+    api<MyStarsView>("/api/me/stars").then(
+      (v) => alive && setStars(v),
+      () => alive && setStars(null),
     );
     return () => {
       alive = false;
@@ -291,13 +297,22 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     client?.sendClientMessage(type, data);
   }
   const name = child.persona_name ?? "伙伴";
+  const childName = child.call_name ?? child.nickname;
 
   if (phase === "summary") {
-    return <SettlementPage companion={name} onContinue={() => start()} onHome={() => setPhase("ready")} />;
+    return (
+      <SettlementPage
+        companion={name}
+        childName={childName}
+        onContinue={() => start()}
+        onHome={() => setPhase("ready")}
+      />
+    );
   }
   if (showMe && ready) {
     return (
       <MePage
+        childName={childName}
         companion={name}
         onBack={() => setShowMe(false)}
         onOpenLast={() => {
@@ -331,7 +346,8 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
       setError(errorText(e));
     }
   };
-  const meInitial = (child.call_name ?? child.nickname).slice(0, 1).toUpperCase();
+  const meInitial = childName.slice(0, 1).toUpperCase();
+  const friend = stars?.friends.find((f) => f.persona_id === child.persona_id);
   // 首页和通话共用同一个舞台，Companion3D 始终挂在同一位置，点卡开聊时 3D 模型不会重新加载
   const field = { "--field": companionColors(child.persona_id ?? "").field } as CSSProperties;
 
@@ -348,9 +364,18 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
         {ready ? (
           <>
             <span className="home-brand">VocaKin</span>
-            <h1 className="home-name" style={{ "--fit": longestWord(name) } as CSSProperties}>
-              {breakableName(name)}
-            </h1>
+            <div className="home-id">
+              <h1 className="home-name" style={{ "--fit": longestWord(name) } as CSSProperties}>
+                {breakableName(name)}
+              </h1>
+              {friend && <FriendBadge friend={friend} />}
+              {stars && (
+                <div className="stage-stars">
+                  <span>今天的星星</span>
+                  <TodayStars earned={stars.today} size={34} />
+                </div>
+              )}
+            </div>
             <CompanionSwitcher current={child.persona_id ?? ""} onSwitch={switchCompanion} />
           </>
         ) : (
@@ -392,9 +417,17 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
 
       {ready ? (
         <section className="home-panel">
-          <button className="me-pill" onClick={() => setShowMe(true)} aria-label="我的：趣事集和设置">
-            <span className="me-initial">{meInitial}</span>我的
-          </button>
+          <div className="home-top">
+            {stars && (
+              <div className="panel-stars">
+                <TodayStars earned={stars.today} size={30} />
+                <span>今天的星星</span>
+              </div>
+            )}
+            <button className="me-pill" onClick={() => setShowMe(true)} aria-label="我的：伙伴相册、趣事集和设置">
+              <span className="me-initial">{meInitial}</span>我的
+            </button>
+          </div>
           <div className="home-head">
             <h2>今天聊点什么？</h2>
             {topics && topics.length > 1 && <span className="swipe-hint">左右滑 · {topics.length} 张</span>}
@@ -428,7 +461,7 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
             <button className="chat-free" onClick={() => void start()}>
               <Mic size={22} strokeWidth={2.25} /> 随便聊
             </button>
-            <button className="me-round" onClick={() => setShowMe(true)} aria-label="我的：趣事集和设置">
+            <button className="me-round" onClick={() => setShowMe(true)} aria-label="我的：伙伴相册、趣事集和设置">
               <UserRound size={24} strokeWidth={2.25} />
             </button>
           </div>

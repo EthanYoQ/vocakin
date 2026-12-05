@@ -21,7 +21,7 @@ from starlette.requests import HTTPConnection
 
 from . import config
 from .db import Database, now_utc
-from .instructions import build_instructions, opening_message
+from .instructions import build_instructions, opening_message, tells_story
 from .keycheck import check_key
 from .learning import LearningLoop
 from .learning.progress import load_micro_skills
@@ -369,6 +369,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             instructions=build_instructions(child, persona, brief, load_micro_skills()),
             voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
             goal=brief.goal, opening=opening_message(brief, child),
+            story_level=brief.story.level if tells_story(brief, child) else None,
         )
 
     @app.get("/api/session/preflight")

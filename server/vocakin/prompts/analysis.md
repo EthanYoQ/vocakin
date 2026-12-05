@@ -33,11 +33,13 @@ Every `line` must be the number of a **child** line, and every `quote` must be c
   - `delete`: existing memories the child asked to forget, or that are clearly no longer true.
   - Never store safety-related content, real full names, addresses or school names.
   - Do not store the name the child wants to be called here; use `call_name`. Start memories with "The child", never with the child's name, so they stay right if the child changes it.
+- `long_sentence`: the longest sentence the child made up and said in English on their own today, copied exactly from one child line (copy just that sentence, not the whole line). Do not pick words the companion had just said for the child to repeat or finish. Null if the child only said short answers.
+- `own_question`: one question the child asked the companion on their own, in English or in mixed Chinese and English, copied exactly from one child line. Asking the companion to repeat or explain ("What?", "Can you say it again?") does not count. Null if none.
 - `call_name`: the name the child wants the companion to call them, only when the child said it in this chat: they answered the companion's question about their name, said something like "call me Tom" or "叫我小雨", or said yes to the name the companion offered (then give that name). A first name or nickname only, never a full name. Null if the child did not say.
 
 # When the child asks to forget something
 
-If the child says something like "don't mention it again", "forget it", "别再提了": put the related memories in `memory.delete` and related review items in `drop_reviews`. Do not use anything about that topic in `memory.add`, `new_reviews`, `fun_card`, `highlight`, `tomorrow_hook` or `hook_zh`.
+If the child says something like "don't mention it again", "forget it", "别再提了": put the related memories in `memory.delete` and related review items in `drop_reviews`. Do not use anything about that topic in `memory.add`, `new_reviews`, `fun_card`, `highlight`, `tomorrow_hook`, `hook_zh`, `long_sentence` or `own_question`.
 
 # Rules
 

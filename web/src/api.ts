@@ -57,6 +57,42 @@ export interface CheckinView {
   days: { day: string; kind: CalendarKind }[];
 }
 
+export type StarKind = "speak" | "long" | "curious";
+export const STAR_KINDS: StarKind[] = ["speak", "long", "curious"];
+
+/** 好友等级。等级由点数（这位伙伴名下的星星数）算出，永不下降 */
+export interface LevelView {
+  level: number;
+  points: number;
+  /** 本级起点 */
+  floor: number;
+  /** 下一级门槛，满级是 null */
+  next_at: number | null;
+}
+
+export interface StoryView {
+  level: number;
+  en: string;
+  zh: string;
+}
+
+/** 一位伙伴的等级和已解锁的小故事（没解锁的不下发） */
+export interface FriendView extends LevelView {
+  persona_id: string;
+  name: string;
+  story_total: number;
+  stories: StoryView[];
+}
+
+export interface StarView {
+  kind: StarKind;
+  earned: boolean;
+  /** 这次聊天拿到的 */
+  new: boolean;
+  quote: string | null;
+  count: number | null;
+}
+
 export interface SettlementView {
   session_id: number;
   checkin: CheckinView;
@@ -64,6 +100,24 @@ export interface SettlementView {
   fun_card: { title: string; summary: string; kept: boolean } | null;
   highlight: string | null;
   hook: string | null;
+  /** 这次聊天的伙伴，不一定是现在选的伙伴 */
+  persona_id: string | null;
+  english_turns: number;
+  /** 固定三颗：开口、长句、好奇 */
+  stars: StarView[];
+  /** 这次聊天之前，当天三颗就已经齐了 */
+  stars_full_before: boolean;
+  friendship: { persona_id: string; name: string; before: LevelView; after: LevelView } | null;
+}
+
+export interface MyStarsView {
+  today: StarKind[];
+  friends: FriendView[];
+}
+
+export interface ParentStarsView {
+  days: { day: string; stars: { kind: StarKind; persona_name: string | null; quote: string | null; count: number | null }[] }[];
+  friends: FriendView[];
 }
 
 export interface KeptCardView {

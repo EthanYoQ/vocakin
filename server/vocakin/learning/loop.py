@@ -19,18 +19,23 @@ from ..db import Database, UnsettledSession, now_utc
 from ..models import (
     CheckinStatus,
     Child,
+    CompanionStory,
     DeleteMemory,
+    Friendship,
     Goal,
     KeptCard,
     PlacementGoal,
     Provider,
     ReviewGoal,
     SessionBrief,
+    Session,
     SessionReport,
     Settlement,
     SkillGoal,
+    Star,
     WeeklyReport,
 )
+from ..personas import personas
 from ..security import KeyCipher
 from .analysis import AnalysisInput, call_model, number_refs, parse_analysis, render_prompt, too_short_report, worth_analyzing
 from .memory import MemoryBank
@@ -47,6 +52,7 @@ from .progress import (
     skill_standings,
     weekly_report,
 )
+from .stars import Earned, answers, english_turns, friendship, stars_for
 
 RESUME_WINDOW = timedelta(minutes=10)  # 上次会话结束不到这么久就算"接着聊"（多半是刷新页面或断线）
 RESUME_TAIL_LINES = 8
@@ -140,7 +146,9 @@ class LearningLoop:
         try:
             lines = self._db.transcript(session.id)
             if not worth_analyzing(lines):
-                self._db.commit_analysis(too_short_report(session, lines, self._tz), (), self._clock())
+                # 太短的会话也可能凑够当天的开口星：前一场答了 4 次，这一场再答 1 次
+                stars = self._stars(session, Earned(self._answers_today(session), None, None))
+                self._db.commit_analysis(too_short_report(session, lines, self._tz), (), self._clock(), stars)
                 return True
             child = self._db.get_child(session.child_id)
             key = self._key(child) if child else None
@@ -163,7 +171,9 @@ class LearningLoop:
             raw = await self._complete(child.provider, key, system, user)
             result = parse_analysis(raw, inp, session, self._tz)
             ops = result.memory_ops if child.provider == "openai" else ()
-            self._db.commit_analysis(result.report, ops, self._clock())
+            stars = self._stars(session, Earned(self._answers_today(session), result.long_sentence,
+                                                result.own_question))
+            self._db.commit_analysis(result.report, ops, self._clock(), stars)
             if result.call_name:
                 self._db.update_child(child.id, call_name=result.call_name)
             logger.info(f"会话 {session.id} 分析完成：{len(result.report.evidence)} 条证据，{len(ops)} 个记忆操作")
@@ -175,6 +185,20 @@ class LearningLoop:
             self._db.record_attempt(session.id, session.child_id, type(e).__name__, retry_at, now)
             logger.warning(f"会话 {session.id} 分析失败（{type(e).__name__}），{retry_at.isoformat()} 再试")
             return False
+
+    def _day(self, session: Session) -> date:
+        """会话归属的日期：按开始时间在孩子时区算，跨零点的会话算开始那天。"""
+        return session.started_at.astimezone(self._tz).date()
+
+    def _answers_today(self, session: Session) -> int:
+        """当天到这次会话为止的累计回答次数。会话按 id 顺序结清，所以重放时结果不变。"""
+        day = self._day(session)
+        same_day = [s for s in self._db.sessions(session.child_id)
+                    if s.id <= session.id and s.ended_at is not None and self._day(s) == day]
+        return sum(answers(self._db.transcript(s.id)) for s in same_day)
+
+    def _stars(self, session: Session, earned: Earned) -> tuple[Star, ...]:
+        return stars_for(earned, day=self._day(session), session_id=session.id, persona_id=session.persona_id)
 
     async def _drain(self, child_id: int) -> bool:
         """按顺序把发件箱写进 mem0，写一条删一条。返回发件箱是否已清空。"""
@@ -232,8 +256,19 @@ class LearningLoop:
         hooked = None
         if not resume and self._db.child_is_settled(child.id):
             hooked = pick_hook([r for r in reports if r.session_id in mine], today)
+        # 还没问到称呼时开场要先问名字，小故事留到下一次
+        story = self.pending_story(child) if not resume and child.call_name else None
         return SessionBrief(goal=goal, memories=(), hook=hooked.hook if hooked else None, resume=resume,
-                            first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None)
+                            first_meeting=first_meeting, hook_zh=hooked.hook_zh if hooked else None, story=story)
+
+    def pending_story(self, child: Child) -> CompanionStory | None:
+        """当前伙伴已解锁、还没讲过的小故事里等级最低的一个，一次只讲一个。"""
+        persona = personas().get(child.persona_id or "")
+        if not persona:
+            return None
+        level = self.friendship(child, persona.id).level
+        told = self._db.told_stories(child.id, persona.id)
+        return next((s for s in persona.stories if s.level <= level and s.level not in told), None)
 
     async def _recall(self, child: Child, reports: list[SessionReport], hook: str | None, goal: Goal) -> tuple[str, ...]:
         """语义检索：以明日悬念和上次的话题为查询取前 5 条，检索不到或超时就按类型和时间补足。"""
@@ -277,12 +312,34 @@ class LearningLoop:
             return None
         view, report = self._db.analysis_state(session.id)
         keeps = self._db.fun_card_keeps(child.id)
+        day = self._day(session)
+        day_stars = tuple(s for s in self._db.stars(child.id, since=day) if s.day == day)
+        before = after = None
+        if session.persona_id:
+            after = self.friendship(child, session.persona_id)
+            gained = sum(1 for s in day_stars if s.session_id == session.id and s.persona_id == session.persona_id)
+            before = friendship(session.persona_id, after.points - gained)
         return Settlement(
             session_id=session.id, checkin=self.checkin(child), analysis=view,
             fun_card=report.fun_card if report else None, fun_card_title=keeps.get(session.id),
             fun_card_kept=session.id in keeps, highlight=report.highlight if report else None,
-            hook=report.hook if report else None,
+            hook=report.hook if report else None, persona_id=session.persona_id,
+            english_turns=english_turns(self._db.transcript(session.id)), day_stars=day_stars,
+            friendship_before=before, friendship=after,
         )
+
+    # 星星与好友等级
+
+    def friendship(self, child: Child, persona_id: str) -> Friendship:
+        return friendship(persona_id, self._db.star_points(child.id).get(persona_id, 0))
+
+    def stars(self, child: Child, since: date | None = None) -> list[Star]:
+        return self._db.stars(child.id, since)
+
+    def companion_name(self, child: Child, persona_id: str) -> str:
+        """孩子给这位伙伴起的名字；没起过或伙伴已下线就用默认名或 id。"""
+        persona = personas().get(persona_id)
+        return self._db.companion_names(child.id).get(persona_id) or (persona.default_name if persona else persona_id)
 
     def keep_fun_card(self, child: Child, session_id: int, title: str | None = None) -> None:
         """收进《趣事集》，可改标题。幂等；不是这个孩子的会话或没有趣事卡就抛 LookupError。"""

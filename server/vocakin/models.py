@@ -84,6 +84,15 @@ class TranscriptLine:
 
 
 @dataclass(frozen=True)
+class CompanionStory:
+    """伙伴的小故事：好友等级升到 level 时解锁，下次和这位伙伴开聊时在开场讲。内容写死在人设数据里。"""
+
+    level: int  # 2 到 6
+    en: str  # 一句英文引子加一个问题，伙伴照原文说
+    zh: str  # 一句中文摘要，给家长端和伙伴相册
+
+
+@dataclass(frozen=True)
 class Persona:
     id: str
     default_name: str
@@ -92,6 +101,7 @@ class Persona:
     voice_openai: str
     voice_gemini: str
     suitable_levels: tuple[Level, ...]
+    stories: tuple[CompanionStory, ...] = ()
 
 
 # ---- 学习闭环 ----
@@ -238,6 +248,8 @@ class AnalysisResult:
     report: SessionReport
     memory_ops: tuple[MemoryOp, ...]
     call_name: str | None = None  # 孩子这次说了想被怎么叫
+    long_sentence: str | None = None  # 已核对：孩子自己说的长句，扣掉伙伴上一句的词后仍够长
+    own_question: str | None = None  # 已核对：孩子主动问伙伴的一句话
 
 
 @dataclass(frozen=True)
@@ -319,10 +331,40 @@ class SessionBrief:
     first_meeting: bool = False  # 这位伙伴还没和孩子聊过；记忆是从别的伙伴那里听来的
     hook_zh: str | None = None
     topic: TopicCard | None = None  # 孩子点的话题卡；随便聊和接着聊时为空
+    story: CompanionStory | None = None  # 新解锁、还没讲过的小故事；接着聊和还没称呼时为空
 
     @property
     def placement(self) -> bool:
         return isinstance(self.goal, PlacementGoal)
+
+
+# ---- 每日星星与好友等级 ----
+
+StarKind = Literal["speak", "long", "curious"]  # 开口星、长句星、好奇星
+STAR_KINDS: tuple[StarKind, ...] = get_args(StarKind)
+
+
+@dataclass(frozen=True)
+class Star:
+    """同一天每种星至多一颗（星星的日期是会话开始那天）。点数记给拿到时聊天的那位伙伴。"""
+
+    day: date
+    kind: StarKind
+    persona_id: str | None
+    session_id: int
+    quote: str | None = None  # 长句星、好奇星：孩子的原句
+    count: int | None = None  # 开口星：拿到时当天已经回答了几次
+
+
+@dataclass(frozen=True)
+class Friendship:
+    """好友等级只由点数算出，点数就是这位伙伴名下的星星数，所以永不下降。"""
+
+    persona_id: str
+    points: int
+    level: int  # 1 到 6
+    floor: int  # 本级的起点
+    next_at: int | None  # 下一级的门槛；满级是 None
 
 
 AnalysisView = Literal["pending", "ready", "too_short"]
@@ -338,6 +380,11 @@ class Settlement:
     fun_card_kept: bool
     highlight: str | None
     hook: str | None
+    persona_id: str | None = None  # 这次会话的伙伴，不是孩子现在选的伙伴
+    english_turns: int = 0  # 这次孩子说了几句带英文的话
+    day_stars: tuple[Star, ...] = ()  # 这次会话那天的全部星星
+    friendship_before: Friendship | None = None
+    friendship: Friendship | None = None
 
 
 @dataclass(frozen=True)

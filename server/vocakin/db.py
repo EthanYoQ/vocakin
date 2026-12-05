@@ -35,6 +35,7 @@ from .models import (
     SkillEvidence,
     SkillGoal,
     Speaker,
+    Star,
     TranscriptLine,
     UpdateMemory,
 )
@@ -116,6 +117,17 @@ CREATE TABLE IF NOT EXISTS fun_card_keeps (
     title      TEXT,
     kept_at    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS daily_stars (
+    child_id   INTEGER NOT NULL REFERENCES children(id),
+    day        TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('speak', 'long', 'curious')),
+    persona_id TEXT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id),
+    quote      TEXT,
+    count      INTEGER,
+    at         TEXT NOT NULL,
+    PRIMARY KEY (child_id, day, kind)
+);
 """
 
 # 旧库按需加列：(表, 列, 定义)
@@ -125,6 +137,7 @@ MIGRATIONS = (
     ("sessions", "child_turns", "INTEGER NOT NULL DEFAULT 0"),
     ("sessions", "persona_id", "TEXT"),
     ("children", "call_name", "TEXT"),
+    ("sessions", "story_level", "INTEGER"),  # 开场讲了哪一级的小故事
 )
 REPORT_SCHEMA_VERSION = 1
 OP_ORDER = {"delete": 0, "update": 1, "add": 2}
@@ -304,10 +317,11 @@ class Database:
 
     # 练习会话与转写
 
-    def start_session(self, child_id: int, started_at: datetime, persona_id: str | None = None) -> Session:
+    def start_session(self, child_id: int, started_at: datetime, persona_id: str | None = None,
+                      story_level: int | None = None) -> Session:
         cur = self._conn.execute(
-            "INSERT INTO sessions (child_id, started_at, persona_id) VALUES (?, ?, ?)",
-            (child_id, _ts(started_at), persona_id),
+            "INSERT INTO sessions (child_id, started_at, persona_id, story_level) VALUES (?, ?, ?, ?)",
+            (child_id, _ts(started_at), persona_id, story_level),
         )
         return Session(id=cur.lastrowid, child_id=child_id, started_at=started_at.astimezone(UTC),
                        ended_at=None, child_speaking_ms=0, persona_id=persona_id)
@@ -459,8 +473,10 @@ class Database:
             (session_id, child_id, _ts(retry_at), error[:200], _ts(now)),
         )
 
-    def commit_analysis(self, report: SessionReport, ops: Sequence[MemoryOp], now: datetime) -> bool:
-        """一个事务：终态 + 报告 + 发件箱 + 定级。已经是终态就什么都不做，返回 False。"""
+    def commit_analysis(self, report: SessionReport, ops: Sequence[MemoryOp], now: datetime,
+                        stars: Sequence[Star] = ()) -> bool:
+        """一个事务：终态 + 报告 + 发件箱 + 定级 + 星星。已经是终态就什么都不做，返回 False。
+        结算页看到 ready 时星星一定已经落库；同一天同一种星已经有了就不再写，重放不会重复加点。"""
         with self._tx() as conn:
             row = _one(conn, "SELECT status FROM session_analysis WHERE session_id = ?",
                                (report.session_id,))
@@ -486,6 +502,13 @@ class Database:
                 conn.execute(
                     "UPDATE children SET level = ?, level_source = 'placement' WHERE id = ? AND level_source = 'default'",
                     (report.placement, report.child_id),
+                )
+            for star in stars:
+                conn.execute(
+                    """INSERT OR IGNORE INTO daily_stars (child_id, day, kind, persona_id, session_id, quote, count, at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (report.child_id, star.day.isoformat(), star.kind, star.persona_id, star.session_id, star.quote,
+                     star.count, _ts(now)),
                 )
         return True
 
@@ -533,6 +556,36 @@ class Database:
 
     def delete_memory_op(self, session_id: int, seq: int) -> None:
         self._conn.execute("DELETE FROM pending_memory_ops WHERE session_id = ? AND seq = ?", (session_id, seq))
+
+    # 每日星星与好友等级
+
+    def stars(self, child_id: int, since: date | None = None) -> list[Star]:
+        rows = self._conn.execute(
+            "SELECT * FROM daily_stars WHERE child_id = ? AND day >= ? ORDER BY day, at, kind",
+            (child_id, (since or date.min).isoformat()),
+        ).fetchall()
+        return [Star(day=date.fromisoformat(r["day"]), kind=r["kind"], persona_id=r["persona_id"],
+                     session_id=r["session_id"], quote=r["quote"], count=r["count"]) for r in rows]
+
+    def star_points(self, child_id: int) -> dict[str, int]:
+        """好友点数：每颗星给拿到它时聊天的那位伙伴 1 点。只从星星表数出来，不另存计数。"""
+        rows = self._conn.execute(
+            """SELECT persona_id, COUNT(*) AS n FROM daily_stars WHERE child_id = ? AND persona_id IS NOT NULL
+               GROUP BY persona_id""",
+            (child_id,),
+        ).fetchall()
+        return {r["persona_id"]: r["n"] for r in rows}
+
+    def told_stories(self, child_id: int, persona_id: str) -> set[int]:
+        """已经讲过的小故事等级。开场带了小故事、并且伙伴真的开过口的会话才算讲过，
+        连接没建起来或伙伴一句没说就断了的，下次还会讲。"""
+        rows = self._conn.execute(
+            """SELECT DISTINCT story_level FROM sessions s
+               WHERE child_id = ? AND persona_id = ? AND story_level IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM transcript_lines t WHERE t.session_id = s.id AND t.speaker = 'companion')""",
+            (child_id, persona_id),
+        ).fetchall()
+        return {r["story_level"] for r in rows}
 
     def keep_fun_card(self, child_id: int, session_id: int, title: str | None, at: datetime) -> None:
         """收进趣事集，可带孩子改过的标题。重复调用只更新标题。"""

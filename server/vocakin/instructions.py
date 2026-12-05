@@ -34,6 +34,12 @@ OPENING_ASK_NAME = ("[The child just joined. Greet them{intro}, then ask in one 
                     "{nickname} or if they like another name.]")
 OPENING_TOPIC = ("[The child just joined and tapped today's topic card. Greet them by name in a few words, then start "
                  "the topic. {opener}]")
+# 小故事是我们写死的一句引子加一个问题，要照原文说，不能被后面的"问二选一"说明改写
+OPENING_STORY = ('[The child just joined. Say hi with just their name, then tell them this little story about '
+                 'yourself, word for word: "{story}" Then wait for their answer.]')
+OPENING_STORY_TOPIC = ("[The child just joined and tapped today's topic card. Say hi with just their name, then "
+                       'tell them this little story about yourself, word for word: "{story}" After the child '
+                       'answers and you reply, move on to the topic. {opener}]')
 TOPIC_LINE = ("Today's topic, picked by the child: \"{title}\". {opener} If the child wants to talk about "
               "something else, follow the child.")
 PLACEMENT_LEVEL = "not known yet (start very simple)"
@@ -81,10 +87,15 @@ _EASY_LEVELS = frozenset({"L1", "L2"})
 def opening_message(brief: SessionBrief, child: Child) -> str:
     """开场说明。新手阶段孩子最容易在开场愣住：L1、L2 和定级前一律先问二选一，一个词就能答。"""
     message = _opening(brief, child)
-    if brief.resume:
+    if brief.resume or tells_story(brief, child):
         return message
     easy = brief.placement or brief.first_meeting or child.level in _EASY_LEVELS
     return message.removesuffix("]") + (EASY_QUESTION if easy else CONCRETE_QUESTION)
+
+
+def tells_story(brief: SessionBrief, child: Child) -> bool:
+    """开场优先级：断线续聊 > 还没称呼 > 新解锁的小故事 > 孩子点的话题卡 > 原有逻辑。"""
+    return brief.story is not None and not brief.resume and child.call_name is not None
 
 
 def _opening(brief: SessionBrief, child: Child) -> str:
@@ -93,6 +104,10 @@ def _opening(brief: SessionBrief, child: Child) -> str:
     if child.call_name is None:
         intro = " and say your name" if brief.first_meeting else ""
         return OPENING_ASK_NAME.format(intro=intro, nickname=child.nickname)
+    if brief.story and brief.topic:
+        return OPENING_STORY_TOPIC.format(story=brief.story.en, opener=brief.topic.opener)
+    if brief.story:
+        return OPENING_STORY.format(story=brief.story.en)
     if brief.topic:
         return OPENING_TOPIC.format(opener=brief.topic.opener)
     if brief.first_meeting:

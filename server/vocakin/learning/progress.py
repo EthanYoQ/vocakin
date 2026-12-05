@@ -48,7 +48,7 @@ WEEKLY_COMPLETE_AT = time(20, 0)  # 周日 20:00 之后这一周的报告算完�
 EVIDENCE_RANK: dict[EvidenceState, int] = {"independent": 3, "prompted": 2, "modelled": 1}
 MEMORY_KIND_PRIORITY = ("upcoming", "unfinished_story", "interest", "person", "other")
 
-_EN_WORD = re.compile(r"[A-Za-z]+(?:['-][A-Za-z]+)*")
+EN_WORD = re.compile(r"[A-Za-z]+(?:['-][A-Za-z]+)*")
 _CJK = re.compile(r"[一-鿿]")
 
 
@@ -246,7 +246,7 @@ def checkin_status(days: Sequence[DayPractice], today: date) -> CheckinStatus:
 
 def english_counts(child_lines: Sequence[str]) -> tuple[int, float]:
     text = "\n".join(child_lines)
-    return len(_EN_WORD.findall(text)), round(len(_CJK.findall(text)) / ZH_CHARS_PER_WORD, 2)
+    return len(EN_WORD.findall(text)), round(len(_CJK.findall(text)) / ZH_CHARS_PER_WORD, 2)
 
 
 def weekly_report(

@@ -11,6 +11,33 @@
       "L2",
       "L3",
       "L4"
+    ],
+    "stories": [
+      {
+        "level": 2,
+        "en": "My mushroom house has a tiny round door, and I bump my head on it every day! Does your home have a funny door?",
+        "zh": "Sprout 的蘑菇屋门又小又圆，它每天都会撞到头；它问你家有没有好玩的门。"
+      },
+      {
+        "level": 3,
+        "en": "Last night I won a beetle race, but my beetle fell asleep at the finish line! Have you ever been in a race?",
+        "zh": "Sprout 赢了一场甲虫赛跑，可它的甲虫在终点线睡着了；它问你比过赛跑吗。"
+      },
+      {
+        "level": 4,
+        "en": "When it rains, we have a puddle party and jump in every puddle. What do you do on rainy days?",
+        "zh": "下雨天蘑菇村会开水坑派对，大家跳进每一个水坑；Sprout 问你下雨天做什么。"
+      },
+      {
+        "level": 5,
+        "en": "I tried to bake a human cake once, but I used mud instead of flour! What is your favorite cake?",
+        "zh": "Sprout 学人类做蛋糕，却用泥巴代替了面粉；它问你最喜欢什么蛋糕。"
+      },
+      {
+        "level": 6,
+        "en": "I keep a little glowing mushroom by my bed to remember our chats. What would you keep to remember a friend?",
+        "zh": "Sprout 在床边放了一朵发光蘑菇，用来记住和你的聊天；它问你会留什么东西来记住朋友。"
+      }
     ]
   },
   {
@@ -26,6 +53,33 @@
       "L3",
       "L4",
       "L5"
+    ],
+    "stories": [
+      {
+        "level": 2,
+        "en": "I was scared of baths when I was little. Guess: am I scared now?",
+        "zh": "BengBeng 小时候很怕洗澡，让你猜它现在还怕不怕。"
+      },
+      {
+        "level": 3,
+        "en": "My favorite snack is a surprise. Want three guesses?",
+        "zh": "BengBeng 最爱的零食是个谜，让你猜三次。"
+      },
+      {
+        "level": 4,
+        "en": "The first time I put my head out of a car window, my ears flew up! Have you been in a fast car?",
+        "zh": "BengBeng 第一次把头伸出车窗，耳朵被风吹得飞了起来；它问你坐过很快的车吗。"
+      },
+      {
+        "level": 5,
+        "en": "I have a funny word I say when I'm happy. Want to make one for you?",
+        "zh": "BengBeng 开心时会说一个自己编的怪词，想和你一起也给你编一个。"
+      },
+      {
+        "level": 6,
+        "en": "I dream about a big trip with you one day. If we could go anywhere together, where would you pick?",
+        "zh": "BengBeng 梦想有一天和你一起去旅行，它问你最想去哪里。"
+      }
     ]
   },
   {
@@ -42,6 +96,33 @@
       "L4",
       "L5",
       "L6"
+    ],
+    "stories": [
+      {
+        "level": 2,
+        "en": "When I was young, I planted one tiny seed, and now it is the biggest tree in the village. What would you like to grow?",
+        "zh": "Moss 爷爷小时候种下一颗小种子，现在长成了村里最大的树；他问你想种什么。"
+      },
+      {
+        "level": 3,
+        "en": "One winter the river froze, and all the frogs went ice skating on it. What do you think the fish did?",
+        "zh": "有一年冬天河面结了冰，青蛙们都在上面滑冰；Moss 爷爷请你猜鱼儿们在做什么。"
+      },
+      {
+        "level": 4,
+        "en": "I once met a beetle who wanted to fly more than anything. How do you think he learned?",
+        "zh": "Moss 爷爷认识一只特别想飞的甲虫；他请你猜甲虫是怎么学会飞的。"
+      },
+      {
+        "level": 5,
+        "en": "I lost my favorite hat in the wind, and a bird made a nest in it. Have you ever lost something special?",
+        "zh": "Moss 爷爷最爱的帽子被风吹走，后来小鸟在里面做了窝；他问你有没有丢过心爱的东西。"
+      },
+      {
+        "level": 6,
+        "en": "I write down every good story I hear, and your stories are in my book now. What story should we write next?",
+        "zh": "Moss 爷爷把听到的好故事都记在本子里，你的故事也在里面；他问你下一个故事写什么。"
+      }
     ]
   }
 ]

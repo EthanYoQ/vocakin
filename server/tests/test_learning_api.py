@@ -44,7 +44,7 @@ async def sentinel_model(provider, api_key, system, user):
         "highlight": {"line": 2, "quote": f"{SENTINEL} went"},
         "tomorrow_hook": f"{SENTINEL} hook?", "hook_zh": None, "child_questions": [], "placement": None,
         "memory": {"add": [{"text": f"{SENTINEL} new memory", "kind": "interest"}], "update": [], "delete": []},
-        "call_name": None,
+        "call_name": None, "long_sentence": None, "own_question": None,
     })
 
 
@@ -85,7 +85,9 @@ async def test_parent_endpoints_never_contain_chat_text(learning_app):
     app.state.db.record_attempt(sid, child_id, f"{SENTINEL} error", now_utc(), now_utc())
     child_side = kid.get("/api/me/settlement").text
     assert SENTINEL in child_side  # 孩子自己的结算页可以看到自己的话
-    for path in (f"/api/children/{child_id}/weekly", f"/api/children/{child_id}/checkin", "/api/children"):
+    # 星星接口只带星星对应的那句话；这里没有长句星和好奇星，所以也不能出现任何原话
+    for path in (f"/api/children/{child_id}/weekly", f"/api/children/{child_id}/checkin", "/api/children",
+                 f"/api/children/{child_id}/stars"):
         r = parent.get(path)
         assert r.status_code == 200, path
         assert SENTINEL not in r.text, path

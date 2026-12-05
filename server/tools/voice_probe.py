@@ -74,6 +74,7 @@ CLIPS = {
     "n1_name": "Call me Tommy, please.",
     "n2_hi": "Hi! Who are you?",
     "n2_mushroom": "Do you really live in a mushroom?",
+    "s_snack": "What is your favorite snack?",
 }
 # 估计伙伴语速的下限（毫秒/字符）。实测有声部分约 50 ms/字符，取 40 留余量：
 # 一行落库文字的字符数乘 40 还超过客户端实际收到的有声时长，就判定多记了没播出的话
@@ -157,6 +158,13 @@ STORIES: dict[str, list[tuple[str, list[Step], str | None]]] = {
         ("new_friend", [GreetingEnd(), Say("n2_hi"), Reply(), Say("n2_mushroom"), Reply(), Say("l2_bye"), Reply()],
          "sprite"),
         ("back", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_bye"), Reply()], "bengbeng"),
+    ],
+    # 星星与小故事：报称呼、答 5 次以上、说一句长句、问一个问题，三颗星升到 Lv2 →
+    # 挪到前天后再聊一场，伙伴该在开场照原文讲 Lv2 的小故事
+    "stars": [
+        ("three_stars", [GreetingEnd(), Say("n1_name"), Reply(), Say("l2_park"), Reply(), Say("s_snack"), Reply(),
+                         Say("l2_win"), Reply(), Say("l2_dog"), Reply(), Say("l2_bye"), Reply()], "bengbeng"),
+        ("story", [GreetingEnd(), Say("l2_answer"), Reply(), Say("l2_bye"), Reply()], None),
     ],
 }
 
@@ -934,6 +942,7 @@ def shift_session(db_path: Path, session_id: int, delta: timedelta) -> None:
         for line_id, at in con.execute("SELECT id, at FROM transcript_lines WHERE session_id=?", (session_id,)).fetchall():
             con.execute("UPDATE transcript_lines SET at=? WHERE id=?", (move(at), line_id))
         day = datetime.fromisoformat(move(start)).astimezone(CHILD_TIMEZONE).date().isoformat()
+        con.execute("UPDATE daily_stars SET day=? WHERE session_id=?", (day, session_id))
         row = con.execute("SELECT report FROM session_analysis WHERE session_id=?", (session_id,)).fetchone()
         if row and row[0]:
             report = json.loads(row[0])
@@ -1007,6 +1016,7 @@ async def run_story(args, key: str, clips) -> None:
             q = quality(ev, m["db_lines"])
             settled = await wait_settled(kid, db_path, child_id)
             me = ok(await kid.get("/api/me"))["child"]
+            my_stars = ok(await kid.get("/api/me/stars"))
             proc.terminate()
             proc.wait(15)
             proc = None
@@ -1017,6 +1027,10 @@ async def run_story(args, key: str, clips) -> None:
                 "transcript": [f"{ln['speaker']}: {ln['text']}" for ln in lines],
                 "max_reply_sentences": max(q["reply_sentences"], default=0),
                 "settlement": settled, "level": [me["level"], me["level_source"]],
+                "story_level": session.get("story_level"),
+                "opening_line": next((ln["text"] for ln in lines if ln["speaker"] == "companion"), None),
+                "friends": [{k: f[k] for k in ("persona_id", "level", "points")} | {"stories": len(f["stories"])}
+                            for f in my_stars["friends"]],
                 "persona": me["persona_id"], "call_name": me["call_name"],
                 "report": report_of(db_path, session["id"]),
                 "memories_after": memories(data_dir, child_id, key),
