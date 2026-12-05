@@ -14,3 +14,6 @@ dist/
 .pytest_cache/
 *.tsbuildinfo
 .claude/
+
+# 第三方 3D 底模的原始下载包，只在本地改造用
+assets/*.zip

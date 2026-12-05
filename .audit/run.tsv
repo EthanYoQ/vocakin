@@ -13,3 +13,7 @@ ts	phase	decision	why	evidence	result
 2026-12-05T01:53:28Z	deploy	mem_limit 400m + 1GB swap（发起人同意）	防止 OOM 波及同机站点	容器上限 419430400 字节；空闲 129.8MiB；swap 1023MB 已启用并写入 fstab；https 健康 ok	pass
 2026-12-05T02:22:31Z	redesign-proto	伙伴形态：写实3D(TalkingHead+mpfb.glb)被否，改 2D 卡通代码绑定角色	发起人：写实3D惊悚会吓到孩子；不愿付费数字人	原型 scratchpad/proto3d/cartoon.html：HeadAudio(MIT)按真实语音驱动嘴型、眨眼、眼神、呼吸、点头、挥手、得星大笑，自检截图通过；Rocketbox/MPFB 质量不达标	pending-user
 2026-12-05T02:28:44Z	bug-fix	离开聊天页（退出、换页、关标签）时断开语音会话	发起人反馈退出网页后语音残留	本地实测：旧代码点退出后 20 秒服务端会话仍未结束；修复后 0.2 秒内 ICE closed、会话 1 结束	pass
+2026-12-05T03:02:06Z	decision	伙伴改为非人类（小精灵、小动物）	发起人：人类建模截图都不够好，倾向非人类	停掉 Codex 定制人类 Leo 第二轮；Sprite 转换继续	accepted
+2026-12-05T03:13:18Z	prototype	Sprite 3D 伙伴试点	非人类伙伴需能实时说话	Codex+Blender 烘焙出 sprite.glb（5.7MB、21 个 morph、15 骨骼）；three.js+HeadAudio 网页原型实测口型、眨眼、点头、挥手、字幕跑通；第二轮修笑眼和 O/U 尖牙	pass
+2026-12-05T03:40:48Z	decision	首发三位伙伴：蘑菇小精灵、BengBeng、长老精灵	发起人：狗用自家哈士奇做成 BengBeng，猫暂缓，第三位由我选	第三位选 Elder Sprite：与小精灵同一团队同一套 rig，可复用已验证的转换流程；定位为慈祥爱讲故事的精灵爷爷。BengBeng 底模为 Sketchfab "Blue Husky"（Smafams，CC-BY-4.0），无骨骼和 shape keys，由 Codex 改色、开嘴、绑骨、做口型	accepted
+2026-12-05T04:19:42Z	prototype	三位伙伴 3D 模型第二版	首发三位伙伴需能实时说话	sprite v2、bengbeng v2（2.85MB）、elder v2（5.3MB）都放进 three.js+HeadAudio 原型实测：口型、眨眼、点头、挥手（各自轴向）、BengBeng 摇尾巴均正常；待发起人看形象	pending-user
