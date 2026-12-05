@@ -317,6 +317,15 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
   }
   const name = child.persona_name ?? "伙伴";
   const childName = child.call_name ?? child.nickname;
+  const switchCompanion = async (personaId: string) => {
+    try {
+      await api("/api/me/persona", { body: { persona_id: personaId } });
+      setWaveKey((k) => k + 1);
+      onSwitched();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
 
   if (phase === "summary") {
     return (
@@ -332,7 +341,13 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     return (
       <MePage
         childName={childName}
+        username={child.username}
         companion={name}
+        currentPersona={child.persona_id ?? ""}
+        onSwitchCompanion={async (id) => {
+          await switchCompanion(id);
+          setShowMe(false);
+        }}
         onBack={() => setShowMe(false)}
         onOpenLast={() => {
           setShowMe(false);
@@ -356,15 +371,6 @@ function ChatRoom(props: PageProps & { switchClient: SwitchClient }) {
     sayAloud.say(text);
   };
 
-  const switchCompanion = async (personaId: string) => {
-    try {
-      await api("/api/me/persona", { body: { persona_id: personaId } });
-      setWaveKey((k) => k + 1);
-      onSwitched();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
   const meInitial = childName.slice(0, 1).toUpperCase();
   const friend = stars?.friends.find((f) => f.persona_id === child.persona_id);
   // 首页和通话共用同一个舞台，Companion3D 始终挂在同一位置，点卡开聊时 3D 模型不会重新加载

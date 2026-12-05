@@ -1,9 +1,11 @@
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookHeart,
   BookOpen,
   LoaderCircle,
   LogOut,
+  MessageCircle,
   MessageCircleQuestion,
   Pencil,
   Play,
@@ -289,10 +291,14 @@ function FunCardEditor({ sessionId, card }: { sessionId: number; card: NonNullab
 
 const FUN_COLORS = ["#fff", "#ff9354", "#c3b4ff", "#fff"];
 
-/** 「我的」：本周来了几天、伙伴相册、趣事集，以及首页收起来的入口（上次的结算、伙伴名字、退出登录）。 */
+/** 「我的」：顶部是当前账号和切换账号，下面是本周来了几天、伙伴相册（可换伙伴）、趣事集，
+ *  以及首页收起来的入口（上次的结算、伙伴名字、退出登录）。 */
 export function MePage(props: {
   childName: string;
+  username: string;
   companion: string;
+  currentPersona: string;
+  onSwitchCompanion: (personaId: string) => Promise<void>;
   onBack: () => void;
   onOpenLast: () => void;
   onEditCompanion: () => void;
@@ -316,7 +322,13 @@ export function MePage(props: {
         <button className="me-back" onClick={props.onBack} aria-label="回首页" title="回首页">
           <ArrowLeft size={20} strokeWidth={2.25} />
         </button>
-        <h1 lang="en">{props.childName}</h1>
+        <div className="me-who">
+          <h1 lang="en">{props.childName}</h1>
+          <span className="me-account">账号 {props.username}</span>
+        </div>
+        <button className="pill me-switch" onClick={props.onLogout}>
+          <ArrowLeftRight size={18} /> 切换账号
+        </button>
       </header>
       {week && <WeekBlock week={week} />}
 
@@ -340,7 +352,13 @@ export function MePage(props: {
             </button>
           ))}
         </div>
-        {opened && <StoryList friend={opened} />}
+        {opened && (
+          <StoryList
+            friend={opened}
+            current={opened.persona_id === props.currentPersona}
+            onSwitch={() => props.onSwitchCompanion(opened.persona_id)}
+          />
+        )}
       </section>
 
       <section className="me-section">
@@ -384,10 +402,28 @@ export function MePage(props: {
   );
 }
 
-/** 相册里点开一位伙伴：已解锁的小故事，英文引子加中文摘要。只看文字，不连语音 */
-function StoryList({ friend }: { friend: FriendView }) {
+/** 相册里点开一位伙伴：不是当前伙伴就能换过去聊；下面是已解锁的小故事，英文引子加中文摘要，只看文字不连语音 */
+function StoryList({ friend, current, onSwitch }: { friend: FriendView; current: boolean; onSwitch: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    setBusy(true);
+    try {
+      await onSwitch();
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="story-list">
+      {current ? (
+        <p className="story-now">
+          <MessageCircle size={18} /> {friend.name} 正在陪你聊天
+        </p>
+      ) : (
+        <button className="pill dark" disabled={busy} onClick={() => void pick()}>
+          <MessageCircle size={18} /> 和 {friend.name} 聊天
+        </button>
+      )}
       {friend.stories.length === 0 ? (
         <p className="me-empty">
           和 {friend.name} 聊天拿星星，再 {(friend.next_at ?? 0) - friend.points} 颗星就能解锁第一个小故事。
