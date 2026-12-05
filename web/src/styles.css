@@ -378,12 +378,12 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .rest-actions button.dark { background: var(--ink); color: #fff; }
 .rest-actions button:active { transform: scale(0.97); }
 
-/* 平板横屏和桌面：和首页一样，舞台占左边一列，面板在右边 */
+/* 平板横屏和桌面：伙伴是画面主角，舞台占满剩余宽度，面板收成右侧窄栏 */
 @media (min-width: 900px) {
   .chat.call-screen { flex-direction: row; min-height: 620px; }
-  .call-screen .call { flex: none; width: min(54.25%, 760px); }
   .call-screen .companion3d { inset: 150px 0 0; }
-  .call-screen .call > .portrait { inset: 160px 12% 4%; }
+  /* 和 2D 帧图一样按舞台高度取正方形、贴底居中，宽舞台上不会被横向拉开裁成大脸 */
+  .call-screen .call > .portrait { inset: 160px auto 0 50%; aspect-ratio: 1; max-width: 100%; translate: -50% 0; }
   .call-screen .companion3d-credit { bottom: 6px; right: 24px; }
   .call-top { left: 36px; right: 36px; top: 30px; grid-template-columns: 56px 1fr 56px; }
   .call-end, .call-cc { width: 56px; height: 56px; }
@@ -392,18 +392,18 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .call-bubble { left: 36px; top: 116px; width: min(420px, calc(100% - 72px)); font-size: 24px; padding: 18px 20px; }
   .call-bubble.child { right: 36px; }
   .call-panel {
-    flex: 1; min-width: 0; margin: 0; border-radius: 0; padding: 30px 36px; gap: 16px; justify-content: flex-end;
-    overflow-y: auto;
+    width: clamp(340px, 30vw, 420px); margin: 0; border-radius: 0; padding: 30px 28px; gap: 16px;
+    justify-content: flex-end; overflow-y: auto;
   }
   .call-panel h2 { font-size: 22px; }
   .call-screen:not(.stuck) .say-this { display: flex; }
   .say-this { margin-bottom: auto; margin-top: 40px; }
   .say-head span { font-size: 14px; }
   .say-list { gap: 12px; }
-  .say-list button { height: 64px; border-radius: 20px; font-size: 22px; padding: 0 20px; }
+  .say-list button { height: 60px; border-radius: 20px; font-size: 19px; padding: 0 16px; }
   .say-idle { font-size: 16px; padding: 18px 20px; border: 2px dashed #d5dae3; border-radius: 20px; }
   .call-ptt { height: 64px; border-radius: 32px; font-size: 19px; }
-  .help-grid { gap: 12px; }
+  .help-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .help-grid button { height: 96px; border-radius: 20px; font-size: 15px; gap: 8px; }
   .help-grid button svg { width: 26px; height: 26px; }
   .call-paused { margin: auto 0; }
