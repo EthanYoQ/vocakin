@@ -680,3 +680,7 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 @media (prefers-reduced-motion: reduce) {
   .login-go { transition: none; }
 }
+/* 手机首页：2D 伙伴的身子比 3D 模型宽，缩小并往右挪，让出左边名字和星星那一列 */
+@media (max-width: 899px) {
+  .home .companion-sprite { inset: auto -64px 0 auto; width: 320px; height: 320px; }
+}

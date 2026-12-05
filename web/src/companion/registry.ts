@@ -47,6 +47,7 @@ export interface SpriteRig {
 // 帧图由 tools/companion2d 的脚本生成，见 docs/decisions.md
 const SPRITES: Record<string, SpriteRig> = {
   bengbeng: { dir: "/companions/bengbeng/", size: 1024, mouth: [336, 646, 400, 378], eyes: [310, 440, 414, 176] },
+  heidou: { dir: "/companions/heidou/", size: 1024, mouth: [330, 630, 310, 280], eyes: [252, 410, 446, 174] },
 };
 
 export function companionFor(personaId: string): CompanionRig | null {
@@ -60,6 +61,7 @@ const COLORS: Record<string, { field: string; chip: string }> = {
   bengbeng: { field: "#9fd3f0", chip: "#cde9f8" },
   sprite: { field: "#b8e3b0", chip: "#c9ecc4" },
   elder: { field: "#ffc4b8", chip: "#ffd6cf" },
+  heidou: { field: "#c9b8f5", chip: "#ddd2fa" },
 };
 
 export const companionColors = (personaId: string) => COLORS[personaId] ?? COLORS.bengbeng;

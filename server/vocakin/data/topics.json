@@ -74,6 +74,29 @@
       {"id": "elder.when_little", "icon": "clock", "title_zh": "你更小的时候", "title_en": "When you were little",
        "opener": "Ask the child about when they were little. Start with: did you like toys or picture books when you were small?",
        "levels": ["L3", "L4", "L5", "L6"]}
+    ],
+    "heidou": [
+      {"id": "heidou.hide", "icon": "bed", "title_zh": "钻被窝捉迷藏", "title_en": "Hide and seek!",
+       "opener": "You just hid under the pink blanket. Ask the child where they would hide: under the bed or behind the door?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.feather", "icon": "feather", "title_zh": "追羽毛玩具", "title_en": "Chase the feather!",
+       "opener": "You just chased a feather toy around the room. Ask the child what toy they like to play with: a ball or a car?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.nap", "icon": "moon", "title_zh": "晒着太阳睡午觉", "title_en": "Nap time!",
+       "opener": "You just woke up from a nap in a sunny spot. Ask the child: do they like naps, yes or no?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.fish", "icon": "fish", "title_zh": "小鱼干好吃吗", "title_en": "Fishy snack!",
+       "opener": "You love fish snacks. Ask the child which they like more: fish or chicken?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.birds", "icon": "bird", "title_zh": "窗外的小鸟", "title_en": "Birds outside!",
+       "opener": "You saw a little bird outside the window. Ask the child what animals they see outside: birds or dogs?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.colors", "icon": "palette", "title_zh": "黑色酷不酷", "title_en": "Black is cool!",
+       "opener": "You are black from your ears to your tail. Ask the child their favorite color: is it black like you, or something else?",
+       "levels": ["L1", "L2", "L3", "L4"]},
+      {"id": "heidou.family", "icon": "cat", "title_zh": "我的灰灰姐姐", "title_en": "My big sister Huihui",
+       "opener": "You live with Huihui, an older grey cat who looks after you. Ask the child: do they have a brother, a sister or a pet at home?",
+       "levels": ["L1", "L2", "L3", "L4"]}
     ]
   },
   "general": [

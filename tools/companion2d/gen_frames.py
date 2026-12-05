@@ -6,16 +6,23 @@ from dotenv import dotenv_values
 from openai import OpenAI
 from PIL import Image, ImageDraw, ImageFilter
 
-repo, base_path, outdir = sys.argv[1:4]
-only = sys.argv[4].split(",") if len(sys.argv) > 4 else None
+import json
+
+# 用法：gen_frames.py 仓库目录 底图 帧目录 配置.json [只生成的帧,逗号分隔]
+# 配置里写 animal（提示词里的称呼，如 "husky"）、mouth / nose / eyes 的椭圆框（底图像素坐标）
+repo, base_path, outdir, cfg_path = sys.argv[1:5]
+only = sys.argv[5].split(",") if len(sys.argv) > 5 else None
+cfg = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
+A = cfg["animal"]
+LID = cfg.get("lid", "")  # 眼皮颜色提示，例如黑猫要写明眼皮也是纯黑毛
 c = OpenAI(api_key=dotenv_values(Path(repo) / ".env")["OPENAI_API_KEY"])
 base = Image.open(base_path).convert("RGB")
 B = np.asarray(base).astype(np.float32)
 out = Path(outdir); out.mkdir(exist_ok=True)
 
-MOUTH = [(370, 680, 700, 1000)]
-NOSE = (474, 664, 598, 768)
-EYES = [(344, 473, 484, 583), (550, 473, 690, 583)]
+MOUTH = [tuple(cfg["mouth"])]
+NOSE = tuple(cfg["nose"])
+EYES = [tuple(b) for b in cfg["eyes"]]
 
 def shape(boxes, cut_nose):
     m = Image.new("L", base.size, 0); d = ImageDraw.Draw(m)
@@ -48,13 +55,13 @@ def run(name, boxes, prompt, cut_nose):
     Image.fromarray((G * M[..., None] + B * (1 - M[..., None])).astype(np.uint8)).save(out / f"{name}.png")
     print("ok", name)
 
-keep = "Keep everything else exactly identical: same dog, same fur colors and texture, same lighting, same framing and size. Photorealistic."
+keep = "Keep everything else exactly identical: same animal, same fur colors and texture, same lighting, same framing and size. Photorealistic."
 jobs = {
- "mouth_mid": (MOUTH, f"The husky's mouth is half open as if talking, lower jaw slightly dropped, showing a dark mouth interior and a little of its pink tongue. Natural and friendly, teeth barely visible or hidden, no fangs, no shadow halo. {keep}", True),
- "mouth_open": (MOUTH, f"The husky is happily open-mouthed like saying 'ah' or panting gently: lower jaw dropped, pink tongue visible resting in the mouth, a friendly smile. No prominent fangs, no shadow halo. {keep}", True),
- "mouth_o": (MOUTH, f"The husky's mouth is slightly open in a small rounded shape as if saying 'oo', lips relaxed forward, dark mouth interior, no teeth showing. {keep}", True),
- "eyes_closed": (EYES, f"The husky has both eyes gently closed in a blink, natural furred eyelids, same eyeliner and fur around the eyes. {keep}", False),
- "eyes_happy": (EYES, f"The husky's eyes are happily squinting as when a dog is smiling, eyelids relaxed and narrowed into soft crescents. {keep}", False),
+ "mouth_mid": (MOUTH, f"The {A}'s mouth is half open as if talking, lower jaw slightly dropped, showing a dark mouth interior and a little of its pink tongue. Natural and friendly, teeth barely visible or hidden, no fangs, no shadow halo. {keep}", True),
+ "mouth_open": (MOUTH, f"The {A} is happily open-mouthed like saying 'ah': lower jaw dropped, pink tongue visible resting in the mouth, a friendly smile. No prominent fangs, no shadow halo. {keep}", True),
+ "mouth_o": (MOUTH, f"The {A}'s mouth is slightly open in a small rounded shape as if saying 'oo', lips relaxed forward, dark mouth interior, no teeth showing. {keep}", True),
+ "eyes_closed": (EYES, f"The {A} has both eyes gently closed in a blink, natural furred eyelids, same eyeliner and fur around the eyes. {LID} {keep}", False),
+ "eyes_happy": (EYES, f"The {A}'s eyes are happily squinting as when a pet is smiling contentedly, eyelids relaxed and narrowed into soft crescents. {LID} {keep}", False),
 }
 with cf.ThreadPoolExecutor(5) as ex:
     for f in [ex.submit(run, n, *v) for n, v in jobs.items() if not only or n in only]: f.result()
