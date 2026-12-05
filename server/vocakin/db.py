@@ -135,6 +135,15 @@ CREATE TABLE IF NOT EXISTS daily_stars (
     at         TEXT NOT NULL,
     PRIMARY KEY (child_id, day, kind)
 );
+-- 每轮对话的时间线，只有事件种类和时刻，不存文字。种类和 detail 的含义见 voice/timeline.py
+CREATE TABLE IF NOT EXISTS turn_events (
+    id         INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES sessions(id),
+    at         TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    detail     INTEGER
+);
+CREATE INDEX IF NOT EXISTS turn_events_session ON turn_events(session_id);
 """
 
 # 旧库按需加列：(表, 列, 定义)
@@ -431,6 +440,12 @@ class Database:
         self._conn.execute(
             "INSERT INTO transcript_lines (session_id, speaker, text, at) VALUES (?, ?, ?, ?)",
             (session_id, speaker, text, _ts(at)),
+        )
+
+    def add_turn_event(self, session_id: int, kind: str, at: datetime, detail: int | None) -> None:
+        self._conn.execute(
+            "INSERT INTO turn_events (session_id, at, kind, detail) VALUES (?, ?, ?, ?)",
+            (session_id, _ts(at), kind, detail),
         )
 
     def transcript(self, session_id: int) -> list[TranscriptLine]:

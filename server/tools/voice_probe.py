@@ -75,6 +75,13 @@ CLIPS = {
     "n2_hi": "Hi! Who are you?",
     "n2_mushroom": "Do you really live in a mushroom?",
     "s_snack": "What is your favorite snack?",
+    # 孩子式说完的话：很短、带 um 的犹豫、中式语法（--scenario k_*）
+    "k_pizza": "Pizza.",
+    "k_yes": "Yes.",
+    "k_cat": "My cat.",
+    "k_um_cats": "I like... um... cats.",
+    "k_um_school": "Um, I go to school, and, um, I play.",
+    "k_park": "Yesterday I go park with mother.",
 }
 # 估计伙伴语速的下限（毫秒/字符）。实测有声部分约 50 ms/字符，取 40 留余量：
 # 一行落库文字的字符数乘 40 还超过客户端实际收到的有声时长，就判定多记了没播出的话
@@ -123,6 +130,7 @@ Step = GreetingEnd | BotTalking | Say | Silence | Reply | Think
 
 SCENARIOS: dict[str, list[Step]] = {
     "pause": [GreetingEnd(), Say("pause_a"), Silence(2.5), Say("pause_b"), Reply()],
+    "pause_long": [GreetingEnd(), Say("pause_a"), Silence(3.5), Say("pause_b"), Reply()],
     "plain": [GreetingEnd(), Say("plain"), Reply()],
     "barge": [BotTalking(0.5), Say("barge", interrupt=True), Reply()],
     # 孩子问问题，伙伴回答到 1.5 秒时打断，看伙伴会不会把回答再说一遍
@@ -138,6 +146,11 @@ SCENARIOS: dict[str, list[Step]] = {
     "hold_bot": [BotTalking(1.0), Think("start"), Silence(3.0), Think("stop"), Silence(2.0)],
     "greet": [GreetingEnd()],
 }
+# 每句一场会话：没被接话的一句不会和下一句并成一轮
+SCENARIOS |= {name: [GreetingEnd(), Say(name), Reply()] for name in CLIPS if name.startswith("k_")}
+# 孩子说完后最多等这么久；超过 NO_REPLY_MS 算"要孩子再出声"
+REPLY_WAIT_S = 20
+NO_REPLY_MS = 12000
 
 STORY_CAP_S = 90.0
 # 每场：(名字, 步骤, 开聊前换成哪位伙伴；None 不换)
@@ -223,6 +236,11 @@ class AudioLog:
             if r >= VOICED_RMS:
                 return t
         return None
+
+    def longest_gap(self, label: str) -> int:
+        """这句片段内部最长的一段无声（毫秒），即孩子句中停顿。"""
+        ts = [t for t, r, lb in zip(self.t, self.rms, self.label) if lb == label and r >= VOICED_RMS]
+        return round(max((b - a - 20 for a, b in zip(ts, ts[1:])), default=0))
 
     def voiced_span(self, label: str) -> tuple[float, float] | None:
         ts = [t for t, r, lb in zip(self.t, self.rms, self.label) if lb == label and r >= VOICED_RMS]
@@ -329,10 +347,12 @@ async def ensure_clips(api_key: str, audio_dir: Path) -> dict[str, np.ndarray]:
     return clips
 
 
-def start_server(port: int, data_dir: Path, log_path: Path) -> subprocess.Popen:
-    env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
+def start_server(port: int, data_dir: Path, log_path: Path, eagerness: str | None = None) -> subprocess.Popen:
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "VOCAKIN_OPENAI_VAD_EAGERNESS")}
     env.update(VOCAKIN_SECRET_KEY=TEST_SECRET, VOCAKIN_ADMIN_USERNAME=PARENT[0],
                VOCAKIN_ADMIN_PASSWORD=PARENT[1], VOCAKIN_DATA_DIR=str(data_dir), PYTHONIOENCODING="utf-8")
+    if eagerness:
+        env["VOCAKIN_OPENAI_VAD_EAGERNESS"] = eagerness
     data_dir.mkdir(parents=True, exist_ok=True)
     log = open(log_path, "ab")
     return subprocess.Popen([sys.executable, "-m", "vocakin", "--port", str(port)], cwd=SERVER_DIR,
@@ -391,6 +411,12 @@ class Run:
 
     def rtvi_times(self, kind: str, after: float = 0) -> list[float]:
         return [e["t"] for e in self.events if e.get("type") == kind and e["t"] >= after]
+
+
+def metric_values(run: Run, kind: str, after: float) -> list[float]:
+    """服务端 RTVI metrics 里某类指标（秒）。实时模型的 ttfb 从服务端 speech_stopped 量到第一段音频。"""
+    return [d["value"] for e in run.events if e.get("type") == "metrics" and e["t"] >= after
+            for d in (e["data"] or {}).get(kind, []) if d.get("value")]
 
 
 def rtvi(type_: str, data: dict | None = None) -> str:
@@ -454,9 +480,9 @@ async def run_scenario(run: Run, mic: MicTrack, dc, clips: dict[str, np.ndarray]
                 await mic.play(np.zeros(int(RATE * seconds), dtype=np.int16), "silence")
             case Reply():
                 child_end = run.sent.last_voiced() or run.clock.ms()
-                onset = await wait_until(lambda: run.recv.onset_after(child_end + 20), 15)
+                onset = await wait_until(lambda: run.recv.onset_after(child_end + 20), REPLY_WAIT_S)
                 if onset is None:
-                    run.marks["error"] = "孩子说完 15 秒内伙伴没有回复"
+                    run.marks["error"] = f"孩子说完 {REPLY_WAIT_S} 秒内伙伴没有回复"
                     return
                 await wait_bot_done(run, onset, 30)
 
@@ -790,8 +816,9 @@ def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
             return "停顿中" if t < b_start else "续句时"
         user_turns = [e for e in run.events if e["type"] == "user-transcription"
                       and (e["data"] or {}).get("final") and e["t"] >= spans[a][0]]
-        # 没出声也可能差点抢话：服务端在停顿里判定孩子说完并开始生成，被续句及时取消
-        turn_ends = [t for t in run.rtvi_times("user-stopped-speaking", a_end) if t < b_start]
+        # 没出声也可能差点抢话：服务端在停顿里判定孩子说完并开始生成，被续句及时取消。
+        # 判定比孩子音频晚约 1 秒到达，常落在续句开头，所以截到续句结束而不是续句开始
+        turn_ends = [t for t in run.rtvi_times("user-stopped-speaking", a_end) if t < b_end]
         llm_starts = run.rtvi_times("bot-llm-started", a_end)
         m["pause"] = {
             "pause_ms": r(b_start - a_end),
@@ -809,13 +836,30 @@ def analyze(run: Run, steps: list[Step], db_session, db_lines) -> dict:
     # 延迟：孩子最后一个语音帧结束 → 伙伴音频第一帧有声
     last = say_clips[-1] if say_clips else None
     if last and spans[last]:
-        child_end = spans[last][1]
+        child_start, child_end = spans[last]
         onset = run.recv.onset_after(child_end)
         started = run.rtvi_times("bot-started-speaking", child_end)
-        user_stopped = run.rtvi_times("user-stopped-speaking", child_end - 2000)
+        # 断句时刻：伙伴开口前最后一次 user-stopped-speaking（句内停顿也可能先触发一次）
+        horizon = onset if onset else run.marks["closed"]
+        user_stopped = [t for t in run.rtvi_times("user-stopped-speaking", child_start) if t <= horizon]
+        llm_started = run.rtvi_times("bot-llm-started", child_start)
+        early = run.recv.onset_after(child_start)
         m["latency_ms"] = r(onset - child_end) if onset else None
         m["latency_rtvi_ms"] = r(started[0] - child_end) if started else None
-        m["server_user_stopped_ms"] = r(user_stopped[0] - child_end) if user_stopped else None
+        m["server_user_stopped_ms"] = r(user_stopped[-1] - child_end) if user_stopped else None
+        m["turn"] = {
+            "clip_ms": r(child_end - child_start),
+            "inner_gap_ms": run.sent.longest_gap(last),
+            "server_heard": bool(run.rtvi_times("user-started-speaking",
+                                                (spans[say_clips[0]] or spans[last])[0] - 500)),
+            "turn_ends": len(user_stopped),
+            "llm_started_ms": r(llm_started[0] - child_end) if llm_started else None,
+            # 孩子还没说完伙伴就开始生成或出声：句内停顿被当成说完
+            "cut_in": bool((llm_started and llm_started[0] < child_end)
+                           or (early is not None and early < child_end)),
+            "no_reply": onset is None or onset - child_end > NO_REPLY_MS,
+            "server_ttfb_ms": [r(v * 1000) for v in metric_values(run, "ttfb", child_start)],
+        }
         if "ptt_stop" in run.marks:
             m["ptt_stop_after_voice_ms"] = r(run.marks["ptt_stop"] - child_end)
 
@@ -861,10 +905,16 @@ def summary_line(name: str, mode: str, m: dict) -> str:
         parts.append(f"停顿{p['pause_ms']}ms {'抢话' if m['barge_in'] else '未抢话'}"
                      f"（音频：{p['bot_audio_onset_where']}，bot-started：{p['rtvi_bot_started_where']}，"
                      f"孩子转写段数 {p['user_transcription_finals']}，"
-                     f"服务端停顿中判定说完 {'是' if p['server_turn_end_from_pause_ms'] is not None else '否'}，"
+                     f"续句说完前服务端判定说完 {'是' if p['server_turn_end_from_pause_ms'] is not None else '否'}，"
                      f"开始生成回复：{p['bot_llm_started_where']}）")
     if "latency_ms" in m:
         parts.append(f"延迟 {m['latency_ms']}ms（bot-started {m['latency_rtvi_ms']}ms）")
+    if "turn" in m:
+        tn = m["turn"]
+        parts.append(f"断句 {m['server_user_stopped_ms']}ms 开始生成 {tn['llm_started_ms']}ms "
+                     f"服务端 ttfb {tn['server_ttfb_ms']} 句中停顿 {tn['inner_gap_ms']}ms"
+                     f"{' 句中抢话' if tn['cut_in'] else ''}{' 无回应' if tn['no_reply'] else ''}"
+                     f"{'' if tn['server_heard'] else ' 服务端没听到开口'}")
     if "interrupt" in m:
         it = m["interrupt"]
         if not it["bot_talking_when_child_spoke"]:
@@ -1077,6 +1127,8 @@ async def main() -> None:
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--base-url", help="连已在运行的服务端，不自己启动")
+    ap.add_argument("--eagerness", choices=["low", "medium", "high", "auto"],
+                    help="OpenAI semantic_vad 断句档位，只对探针自己起的服务端生效；不给就用 config.py 的默认值")
     ap.add_argument("--work-dir", type=Path, help="测试数据、录音、结果都放这里，不要用仓库目录")
     ap.add_argument("--story", choices=sorted(STORIES), help="跑多场会话的端到端剧本，不和 --scenario 一起用")
     args = ap.parse_args()
@@ -1094,6 +1146,8 @@ async def main() -> None:
         ap.error("需要 --scenario 和 --work-dir")
     if args.provider != "openai":
         raise SystemExit("目前只支持 openai：Gemini key 来源和孩子语音生成都还没接")
+    if args.eagerness and args.base_url:
+        ap.error("--eagerness 只对探针自己起的服务端生效，不能和 --base-url 一起用")
 
     work: Path = args.work_dir.resolve()
     data_dir, runs_dir = work / "data", work / "runs"
@@ -1103,7 +1157,7 @@ async def main() -> None:
     clips = await ensure_clips(key, work / "audio")
 
     base = args.base_url or f"http://127.0.0.1:{args.port}"
-    proc = None if args.base_url else start_server(args.port, data_dir, server_log)
+    proc = None if args.base_url else start_server(args.port, data_dir, server_log, args.eagerness)
     outputs = [server_log]
     try:
         await wait_ready(base, proc)
@@ -1138,7 +1192,7 @@ async def main() -> None:
                       "recv": [[round(t), round(v)] for t, v in zip(run.recv.t, run.recv.rms)]}
                 m["quality"] = quality(ev, m["db_lines"])
                 result = {"scenario": name, "transport": args.transport, "turn_mode": args.turn_mode,
-                          "persona": args.persona,
+                          "persona": args.persona, "eagerness": args.eagerness,
                           "label": args.label, "run": i + 1, "started": clock.wall0.isoformat(), **m}
                 (run_dir / "metrics.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 (run_dir / "events.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1), encoding="utf-8")

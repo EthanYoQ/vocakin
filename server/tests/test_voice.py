@@ -54,6 +54,10 @@ def test_openai_natural_mode_uses_childs_key_model_voice_and_patient_semantic_va
     assert setup.user_params.user_turn_strategies is None
     sent = SessionUpdateEvent(session=sp).model_dump(exclude_none=True)
     assert sent["session"]["reasoning"] == {"effort": "minimal"}
+    # 孩子中英夹杂：限定英语和普通话两种可能，不强制单一语言
+    transcription = sent["session"]["audio"]["input"]["transcription"]
+    assert transcription["languages"] == ["en", "zh"] and "language" not in transcription
+    assert "simplified Chinese" in transcription["prompt"]
 
 
 def test_openai_push_to_talk_disables_server_turn_detection():

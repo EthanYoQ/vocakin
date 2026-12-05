@@ -25,6 +25,7 @@ from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from .. import config
 from ..models import Provider, TurnMode
 from .push_to_talk import PushToTalkUserTurnStrategies
+from .timeline import RESPONSE_STATUS_KINDS, TurnTimeline
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ def _openai_session(voice: str, turn_mode: TurnMode, respond: bool = True) -> Se
     return SessionProperties(
         audio=AudioConfiguration(
             input=AudioInput(
-                transcription=InputAudioTranscription(),
+                transcription=InputAudioTranscription(**config.OPENAI_TRANSCRIPTION),
                 turn_detection=turn_detection,
                 noise_reduction=InputAudioNoiseReduction(type="near_field"),
             ),
@@ -75,8 +76,40 @@ def _openai_session(voice: str, turn_mode: TurnMode, respond: bool = True) -> Se
     )
 
 
-def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode) -> OpenAIRealtimeLLMService:
-    return OpenAIRealtimeLLMService(
+class TimelineOpenAIRealtimeLLMService(OpenAIRealtimeLLMService):
+    """服务端断句和回复状态 pipecat 不转成帧，在事件处理里先记进时间线，再交给原实现。"""
+
+    def __init__(self, *, timeline: TurnTimeline | None, **kwargs):
+        super().__init__(**kwargs)
+        self._timeline = timeline
+
+    def _record(self, kind, detail: int | None = None) -> None:
+        if self._timeline:
+            self._timeline.record(kind, detail)
+
+    async def _handle_evt_speech_started(self, evt):
+        self._record("vad_speech_started", evt.audio_start_ms)
+        await super()._handle_evt_speech_started(evt)
+
+    async def _handle_evt_speech_stopped(self, evt):
+        self._record("vad_speech_stopped", evt.audio_end_ms)
+        await super()._handle_evt_speech_stopped(evt)
+
+    async def _handle_evt_response_created(self, evt):
+        self._record("response_created")
+        await super()._handle_evt_response_created(evt)
+
+    async def _handle_evt_response_done(self, evt):
+        kind = RESPONSE_STATUS_KINDS.get(evt.response.status)
+        if kind:
+            self._record(kind)
+        await super()._handle_evt_response_done(evt)
+
+
+def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
+            timeline: TurnTimeline | None) -> OpenAIRealtimeLLMService:
+    return TimelineOpenAIRealtimeLLMService(
+        timeline=timeline,
         api_key=api_key,
         base_url=config.OPENAI_REALTIME_URL,
         settings=OpenAIRealtimeLLMService.Settings(
@@ -105,7 +138,8 @@ def _hold_behavior(llm: LLMService, voice: str, turn_mode: TurnMode) -> HoldBeha
     return HoldBehavior(server_frames=server_frames, reply_if_turn_ended=True, cancel_reply=cancel_reply)
 
 
-def _gemini(api_key: str, instructions: str, voice: str, turn_mode: TurnMode) -> GeminiLiveLLMService:
+def _gemini(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
+            _timeline: TurnTimeline | None) -> GeminiLiveLLMService:
     vad = (
         GeminiVADParams(
             start_sensitivity=StartSensitivity(config.GEMINI_START_SENSITIVITY),
@@ -138,10 +172,11 @@ def _user_params(provider: Provider, turn_mode: TurnMode) -> LLMUserAggregatorPa
 
 
 def build_voice_setup(
-    provider: Provider, api_key: str, instructions: str, voice: str, turn_mode: TurnMode
+    provider: Provider, api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
+    timeline: TurnTimeline | None = None,
 ) -> VoiceSetup:
     factory = _openai if provider == "openai" else _gemini
-    llm = factory(api_key, instructions, voice, turn_mode)
+    llm = factory(api_key, instructions, voice, turn_mode, timeline)
     return VoiceSetup(
         llm=llm,
         user_params=_user_params(provider, turn_mode),

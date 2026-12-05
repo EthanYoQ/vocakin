@@ -25,6 +25,14 @@ GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
 OPENAI_REALTIME_URL = os.environ.get("VOCAKIN_OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
 # 推理强度。纯口语陪伴要的是接话快，用不上推理；gpt-realtime-2.1 的推理关不掉，minimal 是最低一档。
 OPENAI_REASONING_EFFORT = "minimal"
+# 孩子语音的转写。pipecat 默认的 gpt-realtime-whisper 不收提示，2026-12-05 实测把孩子的"啊"转成韩文"아"或日文"あ"。
+# gpt-transcribe 限定可能的语言并提示写简体字，不用 language 强制单一语言，否则普通话会被硬转成英文
+OPENAI_TRANSCRIPTION = {
+    "model": "gpt-transcribe",
+    "languages": ["en", "zh"],
+    "prompt": "A Chinese child (6 to 12) practising spoken English with a pet friend; sometimes says words or "
+              "short sentences in Mandarin Chinese. Write English in English and Mandarin in simplified Chinese characters.",
+}
 
 # 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位。
 # OpenAI 2026-12-04 用 server/tools/voice_probe.py 实测（gpt-realtime-2.1，孩子半句后停 2.5 秒再续句，每组 2 次）：
@@ -33,7 +41,8 @@ OPENAI_REASONING_EFFORT = "minimal"
 #   server_vad 1800ms：没出声，但 2 次都在停顿里开始生成回复，靠续句才取消，2.9 到 3.0 秒
 #   server_vad 1200ms：2 次都抢话
 # 所以保留 low。代价是孩子只说 "Wait, wait!" 这类话时，伙伴要等 4.9 到 9.6 秒才接话。
-OPENAI_SEMANTIC_VAD_EAGERNESS = "low"
+# 环境变量只给本机实测用（voice_probe.py --eagerness），取值 low、medium、high、auto
+OPENAI_SEMANTIC_VAD_EAGERNESS = os.environ.get("VOCAKIN_OPENAI_VAD_EAGERNESS", "low")
 GEMINI_END_SENSITIVITY = "END_SENSITIVITY_LOW"
 GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"
 GEMINI_SILENCE_DURATION_MS = 1500  # 待实测：太短会抢话，太长孩子会以为伙伴掉线

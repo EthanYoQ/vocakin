@@ -1,4 +1,4 @@
-"""一次语音练习：传输（SmallWebRTC 或 WebSocket）→ 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路和时长闸门。"""
+"""一次语音练习：传输（SmallWebRTC 或 WebSocket）→ 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路、轮次时间线和时长闸门。"""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -28,6 +28,7 @@ from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, REST_MESSAGE, WRAP_UP_ME
 from ..models import Goal, Provider, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import build_voice_setup
+from .timeline import TurnTimeline, TurnTimelineObserver
 from .think import HoldOutputGate, HoldSilenceGate, ThinkHold
 
 HELP_MESSAGE_TYPE = "help"
@@ -192,7 +193,11 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
         sink=lambda speaker, text, at: db.add_transcript_line(session.id, speaker, text, at),
         clock=now_utc,
     )
-    setup = build_voice_setup(plan.provider, plan.api_key, plan.instructions, plan.voice, plan.turn_mode)
+    timeline = TurnTimeline(
+        sink=lambda kind, at, detail: db.add_turn_event(session.id, kind, at, detail),
+        clock=now_utc,
+    )
+    setup = build_voice_setup(plan.provider, plan.api_key, plan.instructions, plan.voice, plan.turn_mode, timeline)
     think = ThinkHold(setup.hold)
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
@@ -215,6 +220,7 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         rtvi_processor=rtvi,
+        observers=[TurnTimelineObserver(timeline)],
     )
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)

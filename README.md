@@ -145,13 +145,16 @@ uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --transp
 
 `--transport ws` 时孩子音频按浏览器端的 16k protobuf 帧发给 `/api/ws`，伙伴音频以到达时刻计时（没有浏览器的播放缓冲）。在 worktree 里运行时用 `--env-file` 指向放 key 的 `.env`。探针自己起服务端时会打印服务端进程树的内存：会话前、会话中峰值、结束 3 秒后。
 
-场景有六个：
+`--eagerness low|medium|high|auto` 用指定的 OpenAI 断句档位起服务端（经环境变量 `VOCAKIN_OPENAI_VAD_EAGERNESS` 传入，不改 `config.py` 的默认值），不能和 `--base-url` 一起用。
+
+主要场景：
 - `pause`：孩子说半句，停 2.5 秒，再说后半句。
 - `plain`：孩子说一句完整的话。
 - `barge`：伙伴开场白开口 0.5 秒后，孩子说 "Wait, wait!"。
 - `barge_mid`：孩子问伙伴一个问题，伙伴回答到 1.5 秒时孩子说 "Wait, wait!"。
 - `hold`：按住"等我想想"，孩子说一句完整的话，停 5 秒再续一句，然后松开。
 - `greet`：只收开场白，用来检查角色音色能否建会话。
+- `k_*`：孩子式的说完的话，每句一场会话，开场白后说一句再等回复。`k_pizza`、`k_yes`、`k_cat` 是很短的答句，`k_um_cats`、`k_um_school` 带 um 和句中停顿，`k_park` 是中式语法。摘要里会报断句时刻（伙伴开口前最后一次 user-stopped-speaking）、开始生成时刻、服务端 ttfb、句中最长停顿、是否句中抢话，以及孩子说完 12 秒内伙伴没开口的"无回应"。回复最多等 20 秒。
 
 每次会话在 `<work-dir>/runs/` 下写 `metrics.json`、RTVI 事件时间线和伙伴录音，汇总追加到 `<work-dir>/results.jsonl`，终端打印一行中文摘要。服务端日志在 `<work-dir>/server.log`。
 
