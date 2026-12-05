@@ -43,7 +43,7 @@ class Child:
     call_name: str | None = None  # 孩子想让伙伴怎么叫自己；没说过就是 None，先用昵称
     # 深夜时段（孩子时区，"HH:MM"）。关掉时保留时间，家长再打开不用重填
     quiet_on: bool = True
-    quiet_start: str = "22:00"
+    quiet_start: str = "00:00"
     quiet_end: str = "06:00"
 
     @property

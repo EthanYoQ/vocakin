@@ -140,7 +140,7 @@ MIGRATIONS = (
     ("sessions", "story_level", "INTEGER"),  # 开场讲了哪一级的小故事
     # 深夜时段默认开启，老账户也一样
     ("children", "quiet_on", "INTEGER NOT NULL DEFAULT 1"),
-    ("children", "quiet_start", "TEXT NOT NULL DEFAULT '22:00'"),
+    ("children", "quiet_start", "TEXT NOT NULL DEFAULT '00:00'"),
     ("children", "quiet_end", "TEXT NOT NULL DEFAULT '06:00'"),
 )
 REPORT_SCHEMA_VERSION = 1
@@ -217,6 +217,12 @@ class Database:
             existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
+            # 休息时段默认值从 22:00 改成 00:00 时，线上只上线了几分钟，库里的 22:00 都是旧默认值，
+            # 不是家长设的。只改一次，之后家长再设 22:00 不受影响
+            self._conn.execute("UPDATE children SET quiet_start = '00:00' WHERE quiet_start = '22:00'")
+            self._conn.execute("PRAGMA user_version = 1")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:

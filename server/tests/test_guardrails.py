@@ -73,7 +73,7 @@ class FixedClock:
 
 @pytest.fixture
 def night(settings):
-    clock = FixedClock(at(23).astimezone(UTC))
+    clock = FixedClock(at(0, 30, day=5).astimezone(UTC))
     app = create_app(settings, clock=clock)
     parent = login(app, "mom", "parent-pass")
     child = parent.post("/api/children", json={**CHILD, "quiet_on": True}).json()
@@ -88,7 +88,7 @@ def test_new_children_have_quiet_hours_on_by_default(parent_client):
     plain = {k: v for k, v in CHILD.items() if k != "quiet_on"}
     fresh = parent_client.post("/api/children", json={**plain, "username": "olly"}).json()
     for c in (child, fresh):
-        assert (c["quiet_on"], c["quiet_start"], c["quiet_end"]) == (True, "22:00", "06:00")
+        assert (c["quiet_on"], c["quiet_start"], c["quiet_end"]) == (True, "00:00", "06:00")
 
 
 def test_old_databases_get_quiet_hours_on(tmp_path):
@@ -104,18 +104,19 @@ def test_old_databases_get_quiet_hours_on(tmp_path):
     conn.commit()
     conn.close()
     child = Database(path).get_child(1)
-    assert child.quiet_hours == NIGHT
+    assert child.quiet_hours == QuietHours(time(0), time(6))
 
 
 def test_late_at_night_chat_is_refused_in_words_a_child_understands(night):
     _, _, kid, _ = night
     for r in (kid.get("/api/session/preflight"), kid.post("/api/offer", json={"sdp": "v=0", "type": "offer"})):
         assert r.status_code == 403
-        assert r.json()["detail"] == "太晚啦，Sprout 也去睡觉了，明天早上 6 点见"
+        assert r.json()["detail"] == "太晚啦，Sprout 也去睡觉了，早上 6 点见"
 
 
 def test_parent_can_move_or_turn_off_quiet_hours(night):
     clock, parent, kid, cid = night
+    clock.now = at(23).astimezone(UTC)
     r = parent.patch(f"/api/children/{cid}", json={"quiet_start": "23:30", "quiet_end": "07:00"})
     assert (r.json()["quiet_start"], r.json()["quiet_end"]) == ("23:30", "07:00")
     # 23:00 不在新时段里，能聊到 23:30，到时按收尾结束
@@ -130,7 +131,7 @@ def test_parent_can_move_or_turn_off_quiet_hours(night):
 
 def test_chat_before_quiet_hours_is_cut_to_end_when_they_start(night):
     clock, _, kid, _ = night
-    clock.now = at(21, 50).astimezone(UTC)
+    clock.now = at(23, 50).astimezone(UTC)
     assert kid.get("/api/session/preflight").json()["remaining_seconds"] == 600
 
 
@@ -258,3 +259,19 @@ def test_praise_is_added_in_front_of_every_opening_but_resume(env):
             assert opening == "[" + STARS_YESTERDAY + without.removeprefix("["), name
     resumed = replace(plain, resume=(("child", "Hi"),))
     assert opening_message(resumed, named) == OPENING_RESUME
+
+
+def test_old_default_quiet_start_moves_to_midnight_once(tmp_path):
+    from vocakin.db import Database
+    path = tmp_path / "v0.db"
+    db = Database(path)
+    db._conn.execute("PRAGMA user_version = 0")
+    db._conn.execute("INSERT INTO parents (username, password_hash) VALUES ('p', 'x')")
+    db._conn.execute("""INSERT INTO children (parent_id, nickname, grade, username, password_hash, level, provider,
+        daily_minutes_limit, turn_mode, quiet_start) VALUES (1, 'A', '3', 'a', 'x', 'L1', 'openai', 30, 'natural', '22:00')""")
+    db.close()
+    assert Database(path).get_child(1).quiet_start == "00:00"
+    again = Database(path)
+    again._conn.execute("UPDATE children SET quiet_start = '22:00'")
+    again.close()
+    assert Database(path).get_child(1).quiet_start == "22:00"
