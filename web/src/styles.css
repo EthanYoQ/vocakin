@@ -93,7 +93,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .wide-button { grid-column: 1 / -1; justify-self: start; }
 
 /* 伙伴舞台：首页和通话共用，Companion3D 一直挂在 .call 里，切换页面时 3D 模型不重新加载 */
-.call { position: relative; overflow: hidden; background: var(--field, #9fd3f0); }
+/* clip 而不是 hidden：伙伴往右伸出舞台，hidden 的容器会被点按钮时的自动滚动带偏 */
+.call { position: relative; overflow: clip; background: var(--field, #9fd3f0); }
 .companion3d, .call > .portrait { position: absolute; inset: 0; margin: 0; }
 .call > .portrait { inset: 12% 14% 18%; aspect-ratio: auto; background: transparent; }
 .companion3d-canvas { position: absolute; inset: 0; }
@@ -627,8 +628,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .login-friends { position: absolute; left: 0; right: 0; bottom: -4px; height: 236px; }
 .login-friend { position: absolute; bottom: 0; display: block; pointer-events: none; user-select: none; }
 .login-bengbeng { left: 50%; width: 236px; margin-left: -118px; z-index: 1; }
-.login-sprite { left: -34px; width: 196px; bottom: -6px; }
-.login-elder { right: -40px; width: 196px; bottom: -6px; }
+.login-heidou { left: -34px; width: 196px; bottom: -6px; }
+.login-huihui { right: -40px; width: 196px; bottom: -6px; }
 .login-sheet {
   flex: 1; position: relative; z-index: 2; margin-top: -24px; background: #fff; border-radius: 28px 28px 0 0;
   padding: 28px 24px 32px; display: flex; flex-direction: column; gap: 16px;
@@ -657,8 +658,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .login-sub { left: 40px; top: 300px; font-size: 18px; }
   .login-friends { height: 400px; }
   .login-bengbeng { width: 400px; margin-left: -200px; }
-  .login-sprite { left: 0; width: 300px; }
-  .login-elder { right: 0; width: 300px; }
+  .login-heidou { left: 0; width: 300px; }
+  .login-huihui { right: 0; width: 300px; }
   .login-sheet {
     flex: none; width: 440px; margin: 0; border-radius: 0; padding: 0 48px; justify-content: center;
   }
@@ -672,8 +673,8 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .login-sub { top: 236px; font-size: 17px; }
   .login-friends { left: 50%; right: auto; width: 640px; margin-left: -320px; height: 300px; }
   .login-bengbeng { width: 300px; margin-left: -150px; }
-  .login-sprite { left: 0; width: 240px; }
-  .login-elder { right: 0; width: 240px; }
+  .login-heidou { left: 0; width: 240px; }
+  .login-huihui { right: 0; width: 240px; }
   .login-sheet { align-items: center; padding-top: 36px; }
   .login-sheet > * { width: 100%; max-width: 520px; }
 }

@@ -48,6 +48,7 @@ export interface SpriteRig {
 const SPRITES: Record<string, SpriteRig> = {
   bengbeng: { dir: "/companions/bengbeng/", size: 1024, mouth: [336, 646, 400, 378], eyes: [310, 440, 414, 176] },
   heidou: { dir: "/companions/heidou/", size: 1024, mouth: [330, 630, 310, 280], eyes: [252, 410, 446, 174] },
+  huihui: { dir: "/companions/huihui/", size: 1024, mouth: [380, 600, 310, 250], eyes: [295, 370, 460, 217] },
 };
 
 export function companionFor(personaId: string): CompanionRig | null {
@@ -62,6 +63,7 @@ const COLORS: Record<string, { field: string; chip: string }> = {
   sprite: { field: "#b8e3b0", chip: "#c9ecc4" },
   elder: { field: "#ffc4b8", chip: "#ffd6cf" },
   heidou: { field: "#c9b8f5", chip: "#ddd2fa" },
+  huihui: { field: "#f5d98c", chip: "#fae8bb" },
 };
 
 export const companionColors = (personaId: string) => COLORS[personaId] ?? COLORS.bengbeng;

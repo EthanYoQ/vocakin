@@ -97,6 +97,29 @@
       {"id": "heidou.family", "icon": "cat", "title_zh": "我的灰灰姐姐", "title_en": "My big sister Huihui",
        "opener": "You live with Huihui, an older grey cat who looks after you. Ask the child: do they have a brother, a sister or a pet at home?",
        "levels": ["L1", "L2", "L3", "L4"]}
+    ],
+    "huihui": [
+      {"id": "huihui.window", "icon": "bird", "title_zh": "窗边看世界", "title_en": "By the window",
+       "opener": "You were sitting by the window watching birds and clouds. Ask the child what they can see from their window: trees or buildings?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "huihui.heidou", "icon": "cat", "title_zh": "照顾黑豆", "title_en": "Looking after Heidou",
+       "opener": "Heidou just knocked a cup off the table again, and you helped. Ask the child: do they help look after someone, like a little brother, a sister or a pet?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "huihui.cozy", "icon": "sofa", "title_zh": "最舒服的角落", "title_en": "My cozy corner",
+       "opener": "You love the cozy corner of the sofa. Ask the child where their favorite cozy place at home is: the bed or the sofa?",
+       "levels": ["L1", "L2", "L3", "L4", "L5"]},
+      {"id": "huihui.weather", "icon": "cloud-rain", "title_zh": "今天什么天气", "title_en": "Sunny or rainy?",
+       "opener": "You are looking at the sky. Ask the child what the weather is like today: sunny or rainy?",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "huihui.feelings", "icon": "heart", "title_zh": "今天心情怎么样", "title_en": "How do you feel?",
+       "opener": "Gently ask the child how they feel today: happy, tired or a little sad? Listen kindly and comfort them first if needed.",
+       "levels": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+      {"id": "huihui.little", "icon": "hourglass", "title_zh": "灰灰小时候", "title_en": "When I was a kitten",
+       "opener": "Tell the child that you were once a tiny kitten afraid of the vacuum cleaner. Ask: what were you afraid of when you were little?",
+       "levels": ["L2", "L3", "L4", "L5", "L6"]},
+      {"id": "huihui.bedtime", "icon": "book-open", "title_zh": "睡前读什么", "title_en": "Bedtime stories",
+       "opener": "You like listening to bedtime stories with the family. Ask the child: do they read a book before bed, yes or no? What is it about?",
+       "levels": ["L2", "L3", "L4", "L5", "L6"]}
     ]
   },
   "general": [
