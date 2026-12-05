@@ -23,6 +23,8 @@ OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
 # 走代理或本地联调时可改，默认是 OpenAI 官方地址（pipecat 默认值）
 OPENAI_REALTIME_URL = os.environ.get("VOCAKIN_OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
+# 推理强度。纯口语陪伴要的是接话快，用不上推理；gpt-realtime-2.1 的推理关不掉，minimal 是最低一档。
+OPENAI_REASONING_EFFORT = "minimal"
 
 # 自然对话模式的断句参数。孩子想词时停顿长，这里取各家最耐心的档位。
 # OpenAI 2026-12-04 用 server/tools/voice_probe.py 实测（gpt-realtime-2.1，孩子半句后停 2.5 秒再续句，每组 2 次）：

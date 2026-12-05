@@ -15,6 +15,7 @@ from pipecat.services.openai.realtime.events import (
     AudioOutput,
     InputAudioNoiseReduction,
     InputAudioTranscription,
+    Reasoning,
     ResponseCancelEvent,
     SemanticTurnDetection,
     SessionProperties,
@@ -70,6 +71,7 @@ def _openai_session(voice: str, turn_mode: TurnMode, respond: bool = True) -> Se
             ),
             output=AudioOutput(voice=voice),
         ),
+        reasoning=Reasoning(effort=config.OPENAI_REASONING_EFFORT),
     )
 
 

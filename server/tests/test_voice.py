@@ -52,6 +52,8 @@ def test_openai_natural_mode_uses_childs_key_model_voice_and_patient_semantic_va
     assert isinstance(td, SemanticTurnDetection)
     assert td.type == "semantic_vad" and td.eagerness == "low"
     assert setup.user_params.user_turn_strategies is None
+    sent = SessionUpdateEvent(session=sp).model_dump(exclude_none=True)
+    assert sent["session"]["reasoning"] == {"effort": "minimal"}
 
 
 def test_openai_push_to_talk_disables_server_turn_detection():
@@ -269,6 +271,7 @@ async def test_openai_hold_pauses_server_replies_and_release_restores_them():
         assert u.audio.output.voice == "coral"
         assert u.instructions == "INSTR"
         assert u.model == config.OPENAI_REALTIME_MODEL
+        assert u.model_dump(exclude_none=True)["reasoning"] == {"effort": "minimal"}, "暂停/恢复时整份替换，推理档位不能丢"
 
 
 async def test_openai_release_asks_for_a_reply_only_when_the_child_finished_while_holding():
