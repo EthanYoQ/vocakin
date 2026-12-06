@@ -117,6 +117,9 @@ def test_companion_rules_correct_mistakes_out_loud_and_stay_in_english():
     assert "# Speak only English" in text and "Never translate into Chinese" in text
     assert "I only speak English, but I'll help you!" in text
     assert "listen first" not in text
+    assert text.index("first check their sentence") < text.index("# How to ask")
+    assert text.index("reply only in simple Chinese") < text.index("first check their sentence")
+    assert 'If your last reply already had "We say:", do not correct this time' in text
 
 
 def test_placement_goal_climbs_from_short_answers():
