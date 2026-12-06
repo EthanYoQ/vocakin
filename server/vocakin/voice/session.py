@@ -1,4 +1,5 @@
-"""一次语音练习：传输（SmallWebRTC 或 WebSocket）→ 用户聚合 → 实时模型 → 文字对齐 → 传输输出，外加转写旁路、轮次时间线和时长闸门。"""
+"""一次语音练习：传输（SmallWebRTC 或 WebSocket）→ 用户聚合 → 实时模型（或识别、文本模型、合成三段）→ 传输输出，
+外加转写旁路、轮次时间线和时长闸门。"""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -11,8 +12,8 @@ from pipecat.frames.frames import InterruptionWorkerFrame, LLMMessagesAppendFram
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
-from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregator
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.frameworks.rtvi import RTVIProcessor
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from pipecat.transports.base_transport import BaseTransport, TransportParams
@@ -27,9 +28,9 @@ from ..db import Database, now_utc
 from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, REST_MESSAGE, WRAP_UP_MESSAGE
 from ..models import Goal, Provider, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
-from .services import build_voice_setup
+from .services import CascadeVoice, Credentials, RealtimeVoice, VoiceEngine, build_voice_setup
 from .timeline import TurnTimeline, TurnTimelineObserver
-from .think import HoldOutputGate, HoldSilenceGate, ThinkHold
+from .think import HoldOutputGate, HoldSilenceGate, HoldState, ThinkHold
 
 HELP_MESSAGE_TYPE = "help"
 THINK_MESSAGE_TYPE = "think"
@@ -74,7 +75,7 @@ class SessionPlan:
     child_id: int
     persona_id: str
     provider: Provider
-    api_key: str
+    credentials: Credentials
     instructions: str
     voice: str
     turn_mode: TurnMode
@@ -150,8 +151,11 @@ def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame |
     return None
 
 
+PROVIDER_NAMES: dict[Provider, str] = {"openai": "OpenAI", "gemini": "Gemini", "doubao": "豆包"}
+
+
 def llm_failure_text(provider: Provider) -> str:
-    name = "OpenAI" if provider == "openai" else "Gemini"
+    name = PROVIDER_NAMES[provider]
     return f"连不上 {name} 语音服务，这次没能开始。请让家长在家长页点「测试 key」检查 key 和网络。"
 
 
@@ -179,6 +183,21 @@ def websocket_transport(websocket: WebSocket) -> FastAPIWebsocketTransport:
     )
 
 
+def voice_processors(engine: VoiceEngine, user_aggregator: LLMUserAggregator, child_tap: TranscriptTap,
+                     hold: HoldState) -> list[FrameProcessor]:
+    """传输输入和输出之间的处理器。
+
+    实时模型：孩子转写由模型往上游推，旁路放在用户聚合器后面；模型文字比音频先到，要 SpokenTextAligner 排到音频后面。
+    级联：用户聚合器会吃掉往下游走的转写，旁路要放在识别和聚合器之间（聚合器往上游广播的说话帧旁路也收得到）；
+    合成按句把文字排在该句音频后面，不需要对齐。HoldSilenceGate 只对 Gemini 生效，级联不放。
+    """
+    match engine:
+        case RealtimeVoice(llm=llm):
+            return [user_aggregator, child_tap, HoldSilenceGate(hold), llm, HoldOutputGate(hold), SpokenTextAligner()]
+        case CascadeVoice(stt=stt, llm=llm, tts=tts):
+            return [stt, child_tap, user_aggregator, llm, tts, HoldOutputGate(hold)]
+
+
 async def run_session(transport: BaseTransport, plan: SessionPlan, db: Database, handle: SessionHandle) -> None:
     try:
         await _run_session(transport, plan, db, handle)
@@ -197,20 +216,15 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
         sink=lambda kind, at, detail: db.add_turn_event(session.id, kind, at, detail),
         clock=now_utc,
     )
-    setup = build_voice_setup(plan.provider, plan.api_key, plan.instructions, plan.voice, plan.turn_mode, timeline)
+    setup = build_voice_setup(plan.provider, plan.credentials, plan.instructions, plan.voice, plan.turn_mode, timeline)
     think = ThinkHold(setup.hold)
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
-        context, realtime_service_mode=True, user_params=setup.user_params
+        context, realtime_service_mode=isinstance(setup.engine, RealtimeVoice), user_params=setup.user_params
     )
     pipeline = Pipeline([
         transport.input(),
-        user_aggregator,
-        TranscriptTap(recorder, side="child"),
-        HoldSilenceGate(think.state),
-        setup.llm,
-        HoldOutputGate(think.state),
-        SpokenTextAligner(),
+        *voice_processors(setup.engine, user_aggregator, TranscriptTap(recorder, side="child"), think.state),
         transport.output(),
         TranscriptTap(recorder, side="companion"),
         assistant_aggregator,
@@ -264,9 +278,9 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
     @worker.event_handler("on_pipeline_error")
     async def on_pipeline_error(_worker, frame):
         # 伙伴还没开过口就出错，基本是 key 无效或连不上厂商，留着会话只会让孩子对着空气说话
-        if frame.processor is not setup.llm or recorder.companion_spoke:
+        if frame.processor not in setup.engine.services or recorder.companion_spoke:
             return
-        logger.warning(f"孩子 {plan.child_id} 的实时模型启动失败：{frame.error}")
+        logger.warning(f"孩子 {plan.child_id} 的语音服务启动失败：{frame.error}")
         await rtvi.send_server_message({"kind": SESSION_ERROR_KIND, "message": llm_failure_text(plan.provider)})
         await worker.end(reason="llm_failed")
 

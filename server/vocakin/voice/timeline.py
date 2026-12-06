@@ -53,6 +53,13 @@ TurnEventKind = Literal[
     "usage_cached_text",
     "usage_output_audio",
     "usage_output_text",
+    # 豆包级联的计费用量，各服务自己记（voice/doubao.py）。文本模型每次回复一组，detail 是 token 数，
+    # 输入含缓存命中部分；合成每句一条，detail 是计费字数；识别每句说完一条、会话结束补一条，detail 是送去识别的音频毫秒数
+    "usage_llm_input",
+    "usage_llm_cached",
+    "usage_llm_output",
+    "usage_tts_chars",
+    "usage_asr_audio_ms",
 ]
 
 TurnEventSink = Callable[[TurnEventKind, datetime, int | None], None]

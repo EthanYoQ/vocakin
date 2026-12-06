@@ -1,12 +1,19 @@
-"""按孩子的厂商和对话模式构造实时语音服务。只构造对象，不联网，便于测试。"""
+"""按孩子的厂商和对话模式构造语音服务。只构造对象，不联网，便于测试。
+
+OpenAI、Gemini 是一个实时模型包办听、想、说（RealtimeVoice）；豆包原型是识别、文本模型、合成三段（CascadeVoice）。
+session.py 按这两种形态组管线。
+"""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from google.genai.types import EndSensitivity, StartSensitivity
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import Frame, LLMUpdateSettingsFrame
 from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, GeminiVADParams
 from pipecat.services.llm_service import LLMService
 from pipecat.services.openai.realtime.events import (
@@ -21,9 +28,15 @@ from pipecat.services.openai.realtime.events import (
     SessionProperties,
 )
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.services.stt_service import STTService
+from pipecat.services.tts_service import TTSService
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from .. import config
+from ..config import DoubaoKeys
 from ..models import Provider, TurnMode
+from .doubao import DoubaoLLMService, DoubaoSTTService, DoubaoTTSService
 from .push_to_talk import PushToTalkUserTurnStrategies
 from .timeline import RESPONSE_STATUS_KINDS, TurnTimeline
 
@@ -48,11 +61,46 @@ def _no_frames(_held: bool) -> list[Frame]:
     return []
 
 
+# 实时厂商用孩子档案里的一个 key；豆包原型用服务端环境变量里的两个 key
+Credentials = str | DoubaoKeys
+
+
+@dataclass(frozen=True)
+class RealtimeVoice:
+    """一个实时模型包办听、想、说：收孩子的音频，出伙伴的音频和文字。"""
+
+    llm: LLMService
+
+    @property
+    def services(self) -> tuple[FrameProcessor, ...]:
+        return (self.llm,)
+
+
+@dataclass(frozen=True)
+class CascadeVoice:
+    """识别 → 文本模型 → 合成。断句在本地的用户聚合器里做。"""
+
+    stt: STTService
+    llm: LLMService
+    tts: TTSService
+
+    @property
+    def services(self) -> tuple[FrameProcessor, ...]:
+        return (self.stt, self.llm, self.tts)
+
+
+VoiceEngine = RealtimeVoice | CascadeVoice
+
+
 @dataclass(frozen=True)
 class VoiceSetup:
-    llm: LLMService
+    engine: VoiceEngine
     user_params: LLMUserAggregatorParams
     hold: HoldBehavior
+
+    @property
+    def llm(self) -> LLMService:
+        return self.engine.llm
 
 
 def _openai_session(voice: str, turn_mode: TurnMode, respond: bool = True) -> SessionProperties:
@@ -133,24 +181,6 @@ def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
     )
 
 
-def _hold_behavior(llm: LLMService, voice: str, turn_mode: TurnMode) -> HoldBehavior:
-    if not isinstance(llm, OpenAIRealtimeLLMService):
-        return HoldBehavior(server_frames=_no_frames, hide_silence=turn_mode == "natural")
-
-    async def cancel_reply() -> None:
-        await llm.send_client_event(ResponseCancelEvent())
-
-    if turn_mode != "natural":
-        return HoldBehavior(server_frames=_no_frames, cancel_reply=cancel_reply)
-
-    def server_frames(held: bool) -> list[Frame]:
-        # pipecat 收到 session_properties 会整份替换再发 session.update，所以每次都给完整配置
-        delta = OpenAIRealtimeLLMService.Settings(session_properties=_openai_session(voice, turn_mode, not held))
-        return [LLMUpdateSettingsFrame(delta=delta, service=llm)]
-
-    return HoldBehavior(server_frames=server_frames, reply_if_turn_ended=True, cancel_reply=cancel_reply)
-
-
 def _gemini(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
             _timeline: TurnTimeline | None) -> GeminiLiveLLMService:
     vad = (
@@ -174,24 +204,80 @@ def _gemini(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
     )
 
 
-def _user_params(provider: Provider, turn_mode: TurnMode) -> LLMUserAggregatorParams:
+def _openai_hold(llm: OpenAIRealtimeLLMService, voice: str, turn_mode: TurnMode) -> HoldBehavior:
+    async def cancel_reply() -> None:
+        await llm.send_client_event(ResponseCancelEvent())
+
+    if turn_mode != "natural":
+        return HoldBehavior(server_frames=_no_frames, cancel_reply=cancel_reply)
+
+    def server_frames(held: bool) -> list[Frame]:
+        # pipecat 收到 session_properties 会整份替换再发 session.update，所以每次都给完整配置
+        delta = OpenAIRealtimeLLMService.Settings(session_properties=_openai_session(voice, turn_mode, not held))
+        return [LLMUpdateSettingsFrame(delta=delta, service=llm)]
+
+    return HoldBehavior(server_frames=server_frames, reply_if_turn_ended=True, cancel_reply=cancel_reply)
+
+
+def _doubao(keys: DoubaoKeys, instructions: str, voice: str, timeline: TurnTimeline | None) -> CascadeVoice:
+    return CascadeVoice(
+        stt=DoubaoSTTService(api_key=keys.speech, timeline=timeline),
+        llm=DoubaoLLMService(
+            timeline=timeline,
+            api_key=keys.ark,
+            base_url=config.DOUBAO_LLM_URL,
+            settings=DoubaoLLMService.Settings(
+                model=config.DOUBAO_LLM_MODEL,
+                system_instruction=instructions,
+                # 方舟扩展字段，关掉深度思考，否则首字要多等好几秒
+                extra={"extra_body": {"thinking": {"type": "disabled"}}},
+            ),
+        ),
+        tts=DoubaoTTSService(api_key=keys.speech, version=config.DOUBAO_TTS_VERSION,
+                             voice=voice if config.DOUBAO_TTS_VERSION == "2.0" else config.DOUBAO_TTS3_VOICE,
+                             timeline=timeline),
+    )
+
+
+def _doubao_user_params(turn_mode: TurnMode) -> LLMUserAggregatorParams:
     if turn_mode == "push_to_talk":
         return LLMUserAggregatorParams(user_turn_strategies=PushToTalkUserTurnStrategies())
-    if provider == "gemini":
-        # Gemini 服务端断句不发用户说话帧。本地 VAD 只补发这些帧给形象状态和开口时长用，
-        # 断句仍由 Gemini 服务端决定（参考 pipecat 的 realtime-gemini-live.py 注释）。
-        return LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
-    return LLMUserAggregatorParams()
+    # 断句在本地：Silero 判开口和停顿，smart turn 看语调判这句是否说完，判"没说完"就等静音满 stop_secs
+    smart_turn = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=config.DOUBAO_SMART_TURN_STOP_SECS))
+    return LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+        user_turn_strategies=UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=smart_turn)]),
+    )
+
+
+def _realtime_key(provider: Provider, credentials: Credentials) -> str:
+    if not isinstance(credentials, str):
+        raise TypeError(f"{provider} 用孩子档案里的一个 key")
+    return credentials
 
 
 def build_voice_setup(
-    provider: Provider, api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
+    provider: Provider, credentials: Credentials, instructions: str, voice: str, turn_mode: TurnMode,
     timeline: TurnTimeline | None = None,
 ) -> VoiceSetup:
-    factory = _openai if provider == "openai" else _gemini
-    llm = factory(api_key, instructions, voice, turn_mode, timeline)
-    return VoiceSetup(
-        llm=llm,
-        user_params=_user_params(provider, turn_mode),
-        hold=_hold_behavior(llm, voice, turn_mode),
-    )
+    match provider:
+        case "openai":
+            llm = _openai(_realtime_key(provider, credentials), instructions, voice, turn_mode, timeline)
+            user_params = (LLMUserAggregatorParams(user_turn_strategies=PushToTalkUserTurnStrategies())
+                           if turn_mode == "push_to_talk" else LLMUserAggregatorParams())
+            return VoiceSetup(RealtimeVoice(llm), user_params, _openai_hold(llm, voice, turn_mode))
+        case "gemini":
+            llm = _gemini(_realtime_key(provider, credentials), instructions, voice, turn_mode, timeline)
+            # Gemini 服务端断句不发用户说话帧。本地 VAD 只补发这些帧给形象状态和开口时长用，
+            # 断句仍由 Gemini 服务端决定（参考 pipecat 的 realtime-gemini-live.py 注释）。
+            # 按住"等我想想"时不把静音发给 Gemini，它的断句就看不到停顿
+            user_params = (LLMUserAggregatorParams(user_turn_strategies=PushToTalkUserTurnStrategies())
+                           if turn_mode == "push_to_talk" else LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()))
+            return VoiceSetup(RealtimeVoice(llm), user_params,
+                              HoldBehavior(server_frames=_no_frames, hide_silence=turn_mode == "natural"))
+        case "doubao":
+            if not isinstance(credentials, DoubaoKeys):
+                raise TypeError("doubao 用服务端环境变量里的识别合成 key 和方舟 key")
+            # 断句在本地，按住期间孩子说完一轮也会生成回复，被 HoldOutputGate 丢掉；松开时再请模型回复
+            hold = HoldBehavior(server_frames=_no_frames, reply_if_turn_ended=turn_mode == "natural")
+            return VoiceSetup(_doubao(credentials, instructions, voice, timeline), _doubao_user_params(turn_mode), hold)

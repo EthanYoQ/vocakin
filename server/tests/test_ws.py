@@ -85,5 +85,5 @@ def test_ws_and_offer_share_one_session_per_child(app, parent_client, child_id, 
 
     assert events == ["start ws", "stopped ws", "start webrtc"]
     assert {p.child_id for p in plans} == {child_id}
-    assert all(p.remaining_seconds > 0 and p.api_key == "sk-abcdefgh" for p in plans)
+    assert all(p.remaining_seconds > 0 and p.credentials == "sk-abcdefgh" for p in plans)
 

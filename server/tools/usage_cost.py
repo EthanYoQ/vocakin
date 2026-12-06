@@ -1,7 +1,9 @@
-"""只读汇总通话的 OpenAI Realtime token 用量和估算费用。只用标准库，以只读方式打开数据库。
+"""只读汇总通话的计费用量和估算费用。只用标准库，以只读方式打开数据库。
 
-数据来自 turn_events 表里的 usage_* 事件（每次回复一组，见 vocakin/voice/timeline.py）。
-不含孩子语音转写（gpt-transcribe 按分钟计）和会后分析、记忆的费用。
+数据来自 turn_events 表里的 usage_* 事件（见 vocakin/voice/timeline.py），按事件种类判断一场会话是哪种方案：
+- OpenAI 实时：usage_input_audio 等六项，每次回复一组。不含孩子语音转写（gpt-transcribe 按分钟计）。
+- 豆包级联：usage_llm_* 三项（每次回复一组）、usage_tts_chars（每句）、usage_asr_audio_ms（每句说完和会话结束）。
+都不含会后分析和记忆的费用。
 
 用法：
     容器里：docker exec <容器名> python /app/server/tools/usage_cost.py /data/vocakin.db [会话 id ...]
@@ -21,6 +23,13 @@ PRICES = {
                               "audio_out": 20.0, "text_out": 2.40},
 }
 
+# 豆包人民币价格（发起人 2026-12-06 提供）：识别按送去识别的音频时长，文本模型每百万 token，合成每万字符
+CNY_PER_USD = 7.2
+DOUBAO_PRICES = {"asr_per_hour": 1.0, "llm_in": 0.2, "llm_cached": 0.04, "llm_out": 2.0}
+DOUBAO_TTS_PER_10K_CHARS = {"2.0": 3.0, "3.0": 1.5}
+
+CASCADE_KINDS = {"usage_llm_input", "usage_llm_cached", "usage_llm_output", "usage_tts_chars", "usage_asr_audio_ms"}
+
 
 def cost(u: dict[str, int], price: dict[str, float]) -> dict[str, float]:
     audio_fresh = u["usage_input_audio"] - u["usage_cached_audio"]
@@ -35,39 +44,67 @@ def cost(u: dict[str, int], price: dict[str, float]) -> dict[str, float]:
     return {k: v / 1e6 for k, v in parts.items()}
 
 
+def cascade_cost(u: dict[str, int], tts_version: str = "3.0") -> dict[str, float]:
+    """豆包级联一场的美元费用，分项。输入 token 含缓存命中部分。"""
+    p = DOUBAO_PRICES
+    yuan = {
+        "识别": u["usage_asr_audio_ms"] / 3_600_000 * p["asr_per_hour"],
+        "文本输入": (u["usage_llm_input"] - u["usage_llm_cached"]) * p["llm_in"] / 1e6,
+        "缓存输入": u["usage_llm_cached"] * p["llm_cached"] / 1e6,
+        "文本输出": u["usage_llm_output"] * p["llm_out"] / 1e6,
+        "合成": u["usage_tts_chars"] / 10_000 * DOUBAO_TTS_PER_10K_CHARS[tts_version],
+    }
+    return {k: v / CNY_PER_USD for k, v in yuan.items()}
+
+
+def is_cascade(u: dict[str, int]) -> bool:
+    return any(k in CASCADE_KINDS for k in u)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("db")
     ap.add_argument("sessions", nargs="*", type=int)
-    ap.add_argument("--model", choices=sorted(PRICES), default="gpt-realtime-2.1", help="按哪个模型的价格算")
+    ap.add_argument("--model", choices=sorted(PRICES), default="gpt-realtime-2.1", help="OpenAI 实时会话按哪个模型的价格算")
+    ap.add_argument("--tts", choices=sorted(DOUBAO_TTS_PER_10K_CHARS), default="3.0",
+                    help="豆包会话按哪一版合成的价格算（原型默认 3.0，见 config.DOUBAO_TTS_VERSION）")
     args = ap.parse_args()
     db = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     where = f"and session_id in ({','.join('?' * len(args.sessions))})" if args.sessions else ""
     rows = db.execute(f"select session_id, kind, detail from turn_events where kind like 'usage_%' {where}",
                       args.sessions).fetchall()
-    responses = dict(db.execute("select session_id, count(*) from turn_events where kind = 'usage_input_audio' "
-                                f"{where} group by session_id", args.sessions).fetchall())
     minutes = {sid: (julian_b - julian_a) * 1440 for sid, julian_a, julian_b in db.execute(
         "select id, julianday(started_at), julianday(ended_at) from sessions where ended_at is not null")}
     usage: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    replies: dict[int, int] = defaultdict(int)
     for sid, kind, detail in rows:
         usage[sid][kind] += detail or 0
-    total = defaultdict(float)
+        if kind in ("usage_input_audio", "usage_llm_input"):
+            replies[sid] += 1
+    totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for sid in sorted(usage):
         u = usage[sid]
-        c = cost(u, PRICES[args.model])
+        if is_cascade(u):
+            scheme, c = "豆包级联", cascade_cost(u, args.tts)
+            fresh_in = u["usage_llm_input"]
+            cache_rate = u["usage_llm_cached"] / max(1, fresh_in)
+            extra = f"，识别 {u['usage_asr_audio_ms'] / 60000:.1f} 分钟音频，合成 {u['usage_tts_chars']} 字"
+        else:
+            scheme, c = "OpenAI 实时", cost(u, PRICES[args.model])
+            cache_rate = (u["usage_cached_audio"] + u["usage_cached_text"]) / max(
+                1, u["usage_input_audio"] + u["usage_input_text"])
+            extra = ""
         dollars = sum(c.values())
-        cache_rate = (u["usage_cached_audio"] + u["usage_cached_text"]) / max(
-            1, u["usage_input_audio"] + u["usage_input_text"])
         mins = minutes.get(sid, 0)
-        per_min = f"{dollars / mins:.3f}/分钟" if mins else "-"
-        print(f"会话 {sid}：{responses.get(sid, 0)} 次回复，{mins:.1f} 分钟，${dollars:.3f}（{per_min}），"
-              f"输入缓存命中 {cache_rate:.0%}，"
-              + "，".join(f"{k} ${v:.3f}" for k, v in c.items()))
+        per_min = f"{dollars / mins:.4f}/分钟" if mins else "-"
+        print(f"会话 {sid}（{scheme}）：{replies[sid]} 次回复，{mins:.1f} 分钟，${dollars:.4f}（{per_min}），"
+              f"输入缓存命中 {cache_rate:.0%}{extra}，"
+              + "，".join(f"{k} ${v:.4f}" for k, v in c.items()))
         for k, v in c.items():
-            total[k] += v
+            totals[scheme][k] += v
     if len(usage) > 1:
-        print(f"合计 ${sum(total.values()):.3f}：" + "，".join(f"{k} ${v:.3f}" for k, v in total.items()))
+        for scheme, t in totals.items():
+            print(f"{scheme} 合计 ${sum(t.values()):.4f}：" + "，".join(f"{k} ${v:.4f}" for k, v in t.items()))
 
 
 if __name__ == "__main__":

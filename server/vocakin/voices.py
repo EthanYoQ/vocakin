@@ -32,7 +32,7 @@ def is_voice(provider: Provider, voice: str) -> bool:
 
 
 def default_voice(persona: Persona, provider: Provider) -> str:
-    return persona.voice_openai if provider == "openai" else persona.voice_gemini
+    return {"openai": persona.voice_openai, "gemini": persona.voice_gemini, "doubao": persona.voice_doubao}[provider]
 
 
 def voice_for(persona: Persona, provider: Provider, overrides: dict[str, str]) -> str:

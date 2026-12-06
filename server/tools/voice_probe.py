@@ -2,6 +2,7 @@
 
 用法见 README「语音探针」一节。只在本机测试用：读 .env（默认仓库根）的 OPENAI_API_KEY，
 起一个使用测试数据目录的本地服务端，跑完关闭。key 只在本进程内存里，经家长接口写入测试库。
+--provider doubao 时服务端自己从 .env 读豆包的两个 key，孩子档案里只写占位串；OpenAI key 只在要生成孩子录音时用。
 """
 
 import argparse
@@ -334,14 +335,17 @@ def to_48k(samples: np.ndarray, rate: int) -> np.ndarray:
     return np.interp(x, np.arange(len(samples)), samples).astype(np.int16)
 
 
-async def ensure_clips(api_key: str, audio_dir: Path) -> dict[str, np.ndarray]:
+async def ensure_clips(api_key: str | None, audio_dir: Path) -> dict[str, np.ndarray]:
     """孩子说的话用 OpenAI TTS 生成一次，缓存成 24k wav，之后复用。"""
     audio_dir.mkdir(parents=True, exist_ok=True)
-    client = AsyncOpenAI(api_key=api_key)
+    client = None
     clips = {}
     for name, text in CLIPS.items():
         path = audio_dir / f"{name}.wav"
         if not path.exists():
+            if not api_key:
+                raise SystemExit(f"缺孩子录音 {path.name}，生成要用 .env 里的 OPENAI_API_KEY")
+            client = client or AsyncOpenAI(api_key=api_key)
             resp = await client.audio.speech.create(model=TTS_MODEL, voice=TTS_VOICE, input=text,
                                                     instructions=TTS_STYLE, response_format="pcm")
             pcm = np.frombuffer(resp.content, dtype=np.int16)
@@ -952,11 +956,27 @@ def read_key(env_file: Path) -> str:
     return key
 
 
-def scrub(paths: list[Path], key: str) -> None:
+# 豆包孩子档案里写的占位 key：会话用服务端 .env 里的两个 key，不读档案
+DOUBAO_PLACEHOLDER_KEY = "doubao-uses-server-env"
+
+
+def secrets_in(env_file: Path) -> list[str]:
+    """产物里不能出现的 key：OpenAI 和豆包的都查。"""
+    env = dotenv_values(env_file)
+    names = ("OPENAI_API_KEY", "VOLCENGINE_SPEECH_API_KEY", "VOLCENGINE_ARK_API_KEY")
+    return [env[n] for n in names if env.get(n)]
+
+
+def scrub(paths: list[Path], keys: list[str]) -> None:
     """确认 key 没写进任何产物；万一服务端日志里有，就地替换掉。"""
     for p in paths:
-        if p.is_file() and key in p.read_text(encoding="utf-8", errors="ignore"):
-            p.write_text(p.read_text(encoding="utf-8", errors="ignore").replace(key, "<redacted>"), encoding="utf-8")
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        if any(k in text for k in keys):
+            for k in keys:
+                text = text.replace(k, "<redacted>")
+            p.write_text(text, encoding="utf-8")
             print(f"警告：{p.name} 里出现了 key，已替换")
     print("产物 key 检查完成")
 
@@ -1114,7 +1134,8 @@ async def run_story(args, key: str, clips) -> None:
         if proc:
             proc.terminate()
             proc.wait(15)
-        scrub([p for p in work.rglob("*") if p.is_file() and p.suffix in (".log", ".json", ".jsonl", ".txt")], key)
+        scrub([p for p in work.rglob("*") if p.is_file() and p.suffix in (".log", ".json", ".jsonl", ".txt")],
+              secrets_in(args.env_file))
 
 
 async def main() -> None:
@@ -1126,8 +1147,9 @@ async def main() -> None:
     ap.add_argument("--turn-mode", choices=["natural", "push_to_talk"], default="natural")
     ap.add_argument("--transport", choices=["webrtc", "ws"], default="webrtc",
                     help="webrtc 走 /api/offer，ws 走 /api/ws（浏览器的备用线路）")
-    ap.add_argument("--env-file", type=Path, default=REPO_DIR / ".env", help="读 OPENAI_API_KEY 的 .env 路径")
-    ap.add_argument("--provider", choices=["openai", "gemini"], default="openai")
+    ap.add_argument("--env-file", type=Path, default=REPO_DIR / ".env",
+                    help="读 OPENAI_API_KEY 的 .env 路径；产物里也按它查豆包 key 有没有泄漏")
+    ap.add_argument("--provider", choices=["openai", "gemini", "doubao"], default="openai")
     ap.add_argument("--persona", default="bengbeng")
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
     ap.add_argument("--port", type=int, default=8765)
@@ -1149,8 +1171,8 @@ async def main() -> None:
         return
     if not (args.scenario and args.work_dir):
         ap.error("需要 --scenario 和 --work-dir")
-    if args.provider != "openai":
-        raise SystemExit("目前只支持 openai：Gemini key 来源和孩子语音生成都还没接")
+    if args.provider == "gemini":
+        raise SystemExit("还不支持 gemini：Gemini key 来源还没接")
     if args.eagerness and args.base_url:
         ap.error("--eagerness 只对探针自己起的服务端生效，不能和 --base-url 一起用")
 
@@ -1158,15 +1180,16 @@ async def main() -> None:
     data_dir, runs_dir = work / "data", work / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
     server_log = work / "server.log"
-    key = read_key(args.env_file)
-    clips = await ensure_clips(key, work / "audio")
+    openai_key = read_key(args.env_file) if args.provider == "openai" else dotenv_values(args.env_file).get("OPENAI_API_KEY")
+    clips = await ensure_clips(openai_key, work / "audio")
+    child_key = openai_key if args.provider == "openai" else DOUBAO_PLACEHOLDER_KEY
 
     base = args.base_url or f"http://127.0.0.1:{args.port}"
     proc = None if args.base_url else start_server(args.port, data_dir, server_log, args.eagerness)
     outputs = [server_log]
     try:
         await wait_ready(base, proc)
-        kid, child_id = await prepare_child(base, key, args.provider, args.turn_mode, args.persona)
+        kid, child_id = await prepare_child(base, child_key, args.provider, args.turn_mode, args.persona)
         db_path = data_dir / "vocakin.db"
         rss = RssSampler(proc.pid) if proc else None
         for name in args.scenario:
@@ -1219,7 +1242,7 @@ async def main() -> None:
         if proc:
             proc.terminate()
             proc.wait(10)
-        scrub(outputs + [work / "results.jsonl"], key)
+        scrub(outputs + [work / "results.jsonl"], secrets_in(args.env_file))
 
 
 if __name__ == "__main__":

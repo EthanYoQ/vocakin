@@ -31,6 +31,7 @@ from .learning.progress import load_micro_skills
 from .learning_api import learning_router
 from .usage import in_quiet_hours, quiet_reason, remaining_seconds_today, seconds_until_quiet, start_of_day
 from .voice.rtc_network import announce_public_ip, limit_ice_ports
+from .voice.services import Credentials
 from .voice.session import (
     OneSessionPerChild,
     SessionHandle,
@@ -443,12 +444,13 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         return remaining_seconds_today(db.sessions_since(child.id, since), child.daily_minutes_limit,
                                        now, config.CHILD_TIMEZONE)
 
-    def check_can_start(child: Child) -> tuple[Persona, str, int]:
+    def check_can_start(child: Child) -> tuple[Persona, Credentials, int]:
         """开会话前的全部检查，失败时给孩子看得懂的中文原因。不碰 mem0，不发网络请求。"""
         persona = personas().get(child.persona_id or "")
         if not persona:
             raise HTTPException(409, "还没有选伙伴，先去选一个吧")
-        if not child.api_key_encrypted:
+        # 豆包原型用服务端环境变量里的 key，孩子档案里不用有 key
+        if child.provider != "doubao" and not child.api_key_encrypted:
             raise HTTPException(409, "家长还没有给你配置 API key，请让家长在家长页填写后再来")
         now, tz, quiet = clock(), config.CHILD_TIMEZONE, child.quiet_hours
         if quiet and in_quiet_hours(quiet, now, tz):
@@ -459,6 +461,11 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         # 聊到深夜时段开始也按到点收尾
         if quiet:
             left = min(left, seconds_until_quiet(quiet, now, tz))
+        if child.provider == "doubao":
+            keys = config.doubao_keys()
+            if not keys:
+                raise HTTPException(409, "服务端没有配置豆包的 key")
+            return persona, keys, left
         try:
             api_key = cipher.decrypt(child.api_key_encrypted)
         except InvalidToken as e:
@@ -466,13 +473,13 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         return persona, api_key, left
 
     def plan_session(child: Child, brief: SessionBrief, topic_id: str | None) -> SessionPlan:
-        persona, api_key, left = check_can_start(child)
+        persona, credentials, left = check_can_start(child)
         # 断线续聊时接着刚才的话说，点的卡不算数；认不出的卡 id 按随便聊处理
         if not brief.resume:
             brief = replace(brief, topic=find_topic(child, brief, topic_id))
         voice = voice_for(persona, child.provider, db.companion_voices(child.id, child.provider))
         return SessionPlan(
-            child_id=child.id, persona_id=persona.id, provider=child.provider, api_key=api_key,
+            child_id=child.id, persona_id=persona.id, provider=child.provider, credentials=credentials,
             instructions=build_instructions(child, persona, brief, load_micro_skills()),
             voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
             goal=brief.goal, opening=opening_message(brief, child),
