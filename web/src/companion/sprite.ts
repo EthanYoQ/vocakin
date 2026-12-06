@@ -2,6 +2,7 @@
 // 和 React 无关；组件只负责创建、传状态和销毁。每帧直接改 DOM，不触发 React 渲染。
 
 import type { AvatarKind } from "../avatar";
+import { Loudness } from "./loudness";
 import type { SpriteRig } from "./registry";
 
 type Mouth = "closed" | "mouth_mid" | "mouth_open" | "mouth_o";
@@ -23,9 +24,9 @@ export class SpriteStage {
   private mouthUntil = 0;
   private blinkAt = performance.now() + 1500;
   private cheerUntil = 0;
-  private peak = 0.02;
   private lean = 0;
-  private level = 0;
+  private loud = new Loudness();
+  private lastFrame = performance.now();
   private reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   private ctx: AudioContext | null = null;
@@ -108,16 +109,18 @@ export class SpriteStage {
     this.root.remove();
   }
 
-  /** 0..1 的相对音量：除以最近的峰值，不同设备、不同音量下嘴型幅度一致 */
-  private loudness(now: number): number {
-    if (this.mode !== "speaking") return 0;
-    if (!this.analyser || !this.source) return Math.max(0, Math.sin(now / 90)) * 0.8;
+  /** 分析器当前的 rms；没有分析器或音频上下文没在运行时返回 null，交给节奏动画 */
+  private rms(): number | null {
+    if (!this.analyser || !this.source || !this.ctx) return null;
+    if (this.ctx.state !== "running") {
+      // 有的浏览器不在点击里创建的音频上下文会停着，每次说话时再试着恢复
+      void this.ctx.resume().catch(() => {});
+      return null;
+    }
     this.analyser.getFloatTimeDomainData(this.samples);
     let sum = 0;
     for (const x of this.samples) sum += x * x;
-    const rms = Math.sqrt(sum / this.samples.length);
-    this.peak = Math.max(rms, this.peak * 0.997, 0.02);
-    return rms / this.peak;
+    return Math.sqrt(sum / this.samples.length);
   }
 
   private pickMouth(level: number): Mouth {
@@ -134,8 +137,9 @@ export class SpriteStage {
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
 
-    // 平滑后的音量在开合之间会经过中段，嘴型才有半张的过渡
-    const level = (this.level += (this.loudness(now) - this.level) * 0.35);
+    const speaking = this.mode === "speaking";
+    const level = this.loud.next(speaking, speaking ? this.rms() : null, now - this.lastFrame, now);
+    this.lastFrame = now;
     if (now >= this.mouthUntil) {
       const next = this.pickMouth(level);
       if (next !== this.mouth) {
