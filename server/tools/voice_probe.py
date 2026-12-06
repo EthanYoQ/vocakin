@@ -42,6 +42,7 @@ FRAME = 960  # 20ms
 VOICED_RMS = 300.0  # 约 -40 dBFS，低于它算无声
 ONSET_FRAMES = 3  # 连续 60ms 有声才算开口，滤掉单帧毛刺
 SESSION_CAP_S = 60.0
+LONG_CAP_S = 300.0
 
 PARENT = ("probe_parent", "probe-parent-pass")
 CHILD = ("probe_kid", "probe-kid-pass")
@@ -145,6 +146,10 @@ SCENARIOS: dict[str, list[Step]] = {
     # 伙伴开场白说到 1 秒时按下，3 秒后松开
     "hold_bot": [BotTalking(1.0), Think("start"), Silence(3.0), Think("stop"), Silence(2.0)],
     "greet": [GreetingEnd()],
+    # 量一场多轮对话的 token 用量和费用（看 usage_* 时间线）：12 轮，句子长短混合
+    "long": [GreetingEnd(), *[step for clip in ("l2_park", "l2_win", "l2_dog", "k_um_cats", "l3_mimi", "k_park",
+                                                 "l1_show", "l1_fall", "l1_laugh", "l1_friend", "s_snack", "l2_bye")
+                              for step in (Say(clip), Reply())]],
 }
 # 每句一场会话：没被接话的一句不会和下一句并成一轮
 SCENARIOS |= {name: [GreetingEnd(), Say(name), Reply()] for name in CLIPS if name.startswith("k_")}
@@ -1179,7 +1184,7 @@ async def main() -> None:
                 if args.transport == "ws":
                     run = await one_session_ws(kid, base, clips, steps, ptt, clock)
                 else:
-                    run = await one_session(kid, clips, steps, ptt, clock)
+                    run = await one_session(kid, clips, steps, ptt, clock, LONG_CAP_S if name == "long" else SESSION_CAP_S)
                 session, lines = await wait_db(db_path, child_id, before)
                 if rss:
                     rss_mb["peak"] = rss.stop()

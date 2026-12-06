@@ -46,6 +46,13 @@ TurnEventKind = Literal[
     "response_cancelled",
     "response_incomplete",
     "response_failed",
+    # OpenAI response.done 里的计费用量，每次回复各记一条，detail 是 token 数。缓存那两项是输入里命中缓存的部分
+    "usage_input_audio",
+    "usage_input_text",
+    "usage_cached_audio",
+    "usage_cached_text",
+    "usage_output_audio",
+    "usage_output_text",
 ]
 
 TurnEventSink = Callable[[TurnEventKind, datetime, int | None], None]

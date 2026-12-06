@@ -103,7 +103,20 @@ class TimelineOpenAIRealtimeLLMService(OpenAIRealtimeLLMService):
         kind = RESPONSE_STATUS_KINDS.get(evt.response.status)
         if kind:
             self._record(kind)
+        self._record_usage(evt.response.usage)
         await super()._handle_evt_response_done(evt)
+
+    def _record_usage(self, usage) -> None:
+        if not usage:
+            return
+        for side, details in (("input", usage.input_token_details), ("output", usage.output_token_details)):
+            if details:
+                self._record(f"usage_{side}_audio", details.audio_tokens or 0)
+                self._record(f"usage_{side}_text", details.text_tokens or 0)
+        cached = usage.input_token_details and usage.input_token_details.cached_tokens_details
+        if cached:
+            self._record("usage_cached_audio", cached.audio_tokens or 0)
+            self._record("usage_cached_text", cached.text_tokens or 0)
 
 
 def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,

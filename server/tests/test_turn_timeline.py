@@ -129,6 +129,24 @@ async def test_openai_turn_detection_positions_and_cancelled_reply_are_recorded(
     ]
 
 
+async def test_openai_response_usage_is_recorded_as_token_counts(tmp_path):
+    db, session_id = new_session(tmp_path / "vocakin.db")
+    llm = build_voice_setup("openai", "sk", "I", "ash", "natural", timeline_into(db, session_id)).llm
+    done = response("completed") | {"usage": {
+        "total_tokens": 4300, "input_tokens": 4000, "output_tokens": 300,
+        "input_token_details": {"audio_tokens": 900, "text_tokens": 3100, "cached_tokens": 3500,
+                                "cached_tokens_details": {"audio_tokens": 600, "text_tokens": 2900}},
+        "output_token_details": {"audio_tokens": 260, "text_tokens": 40}}}
+    llm._websocket = FakeServer([{"type": "response.done", "event_id": "e1", "response": done}])
+    await llm._receive_task_handler()
+    assert stored(tmp_path / "vocakin.db") == [
+        ("response_completed", None),
+        ("usage_input_audio", 900), ("usage_input_text", 3100),
+        ("usage_output_audio", 260), ("usage_output_text", 40),
+        ("usage_cached_audio", 600), ("usage_cached_text", 2900),
+    ]
+
+
 def test_timeline_write_failure_does_not_raise():
     def broken(*_):
         raise sqlite3.OperationalError("database is locked")
