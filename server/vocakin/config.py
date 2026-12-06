@@ -50,13 +50,14 @@ GEMINI_START_SENSITIVITY = "START_SENSITIVITY_LOW"
 GEMINI_SILENCE_DURATION_MS = 1500  # 待实测：太短会抢话，太长孩子会以为伙伴掉线
 GEMINI_PREFIX_PADDING_MS = 300
 
-# 豆包级联原型（识别 + 文本模型 + 合成）。key 读服务端环境变量，不用孩子档案里的 key
+# 豆包级联原型（识别 + 文本模型 + 合成）。key 读服务端环境变量，不用孩子档案里的 key。
+# 断句和合成版本的环境变量只给实测调参用
 DOUBAO_ASR_URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
 DOUBAO_ASR_RESOURCE = "volc.seedasr.sauc.duration"
-# 服务端静音多久判定一句话说完（definite）。2026-12-06 实测 800 时 definite 在最后一个词后约 0.4 到 0.5 秒（音频时间）
-DOUBAO_ASR_END_WINDOW_MS = 800
-# 说完到 definite 转写到达的墙钟上限，smart turn 判完后最多等这么久转写。本机走代理实测约 1.1 到 1.5 秒
-DOUBAO_ASR_TTFS_P99_SECONDS = 2.5
+# 服务端静音多久判定一句话说完（definite）。2026-12-06 韩国服务器实测：800 时说完到转写中位 1.06 秒，400 时 0.77 秒
+DOUBAO_ASR_END_WINDOW_MS = int(os.environ.get("VOCAKIN_DOUBAO_END_WINDOW_MS", 400))
+# 说完到 definite 转写到达的墙钟上限，smart turn 判完后最多等这么久转写。服务器实测 0.7 到 1.0 秒
+DOUBAO_ASR_TTFS_P99_SECONDS = float(os.environ.get("VOCAKIN_DOUBAO_TTFS_SECONDS", 1.5))
 # 合成版本："3.0" 单价是 2.0 的一半，默认用它；环境变量只给本机对比用
 DOUBAO_TTS_VERSION = os.environ.get("VOCAKIN_DOUBAO_TTS", "3.0")
 DOUBAO_TTS2_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
@@ -71,8 +72,9 @@ DOUBAO_TTS3_VOICE = os.environ.get("VOCAKIN_DOUBAO_TTS3_VOICE", "multi_female_tu
 DOUBAO_TTS_FIRST_AUDIO_TIMEOUT_SECONDS = 10.0
 DOUBAO_LLM_URL = "https://ark.cn-beijing.volces.com/api/v3"
 DOUBAO_LLM_MODEL = "doubao-seed-2-0-mini-260428"
-# smart turn 判"没说完"时，静音满这么久也算说完。pipecat 默认 3 秒，接近 OpenAI medium 的 4 秒上限
-DOUBAO_SMART_TURN_STOP_SECS = 3.0
+# smart turn 判"没说完"时，静音满这么久也算说完。pipecat 默认 3 秒；12 句里约 4 句完整的话被判没说完，
+# 2026-12-06 服务器实测改 2 秒后这些句子说完到判停从 3.4 秒降到 2.4 秒。想词停顿会不会被抢话还没在服务器上测
+DOUBAO_SMART_TURN_STOP_SECS = float(os.environ.get("VOCAKIN_DOUBAO_STOP_SECS", 2.0))
 
 
 @dataclass(frozen=True)

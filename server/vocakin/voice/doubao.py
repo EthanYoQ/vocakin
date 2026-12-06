@@ -312,8 +312,10 @@ class DoubaoSTTService(STTService):
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                # 第一次就连不上多半是 key 或网络问题，交给会话的出错处理结束这场
-                await self.push_error(f"豆包识别连接失败：{type(e).__name__} {e}", exception=e,
+                # 第一次就连不上多半是 key 或网络问题，交给会话的出错处理结束这场。
+                # 不带异常原文：websockets 的请求头错误会把 key 原样写进消息
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                await self.push_error(f"豆包识别连接失败：{type(e).__name__} {status or ''}".rstrip(),
                                       force_treat_as_permanent=first)
                 if first:
                     return
