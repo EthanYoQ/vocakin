@@ -111,6 +111,14 @@ def test_companion_rules_teach_the_question_ladder():
     assert "this-or-that" not in text
 
 
+def test_companion_rules_correct_mistakes_out_loud_and_stay_in_english():
+    text = build_instructions(make_child(), personas()["bengbeng"], brief(), CATALOG)
+    assert '"We say: I like LISTENING TO music. Can you say it?"' in text
+    assert "# Speak only English" in text and "Never translate into Chinese" in text
+    assert "I only speak English, but I'll help you!" in text
+    assert "listen first" not in text
+
+
 def test_placement_goal_climbs_from_short_answers():
     text = build_instructions(make_child(), personas()["sprite"], brief(goal=PlacementGoal()), CATALOG)
     assert "Start with easy What, Where or Who questions" in text and "yes or no" not in text
