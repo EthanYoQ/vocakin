@@ -36,7 +36,7 @@ export function ChildReport({ childId }: { childId: number }) {
 
   return (
     <div className="report stack">
-      <div className="row">
+      <div className="row report-head">
         <h3 className="report-title">周报 · {report.week_start} 起</h3>
         {report.partial && <span className="tag">本周还没结束，周日 20:00 后算完整</span>}
         <span className="spacer" />
@@ -53,7 +53,7 @@ export function ChildReport({ childId }: { childId: number }) {
         <Num label="孩子开口" value={`${report.speaking_minutes} 分钟`} />
         <Num label="英文占比" value={report.english_ratio === null ? "暂无" : `${Math.round(report.english_ratio * 100)}%`} />
         <Num label="主动提问" value={`${report.questions} 次`} />
-        <Num label="待复测表达" value={`${report.reviews_open} 个（本周掌握 ${report.reviews_retired}）`} />
+        <Num label={`待复测 · 本周掌握 ${report.reviews_retired}`} value={`${report.reviews_open} 个`} />
       </div>
 
       <h4>

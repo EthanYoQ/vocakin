@@ -54,16 +54,17 @@ export function CompanionVoices({ childId, nickname, provider }: { childId: numb
   const canPreview = view.provider === "openai";
 
   return (
-    <div className="voices stack">
-      <div className="stack tight">
-        <h3 className="report-title">
+    <section className="voices settings-section">
+      <div className="settings-intro">
+        <h3>
           <AudioLines size={18} /> 伙伴声音
         </h3>
         <p className="muted">
           只对 {nickname} 生效，下次通话起用新声音。{canPreview ? "" : "这条线路暂时没有试听。"}
         </p>
       </div>
-      <ul className="voice-rows">
+      <div className="settings-body">
+        <ul className="voice-rows">
         {view.companions.map((c) => {
           const url = new URL(sampleUrl(c.voice), location.href).href;
           const isPlaying = playing === url;
@@ -79,12 +80,13 @@ export function CompanionVoices({ childId, nickname, provider }: { childId: numb
               >
                 {view.options.map((o) => (
                   <option key={o.id} value={o.id}>
-                    {o.id} · {o.label}
+                    {o.label}
                     {o.id === c.default_voice ? "（默认）" : ""}
+                    {canPreview ? ` · ${o.id}` : ""}
                   </option>
                 ))}
               </select>
-              {canPreview && (
+              {canPreview ? (
                 <button
                   className="voice-play"
                   aria-label={isPlaying ? `停止试听 ${c.voice}` : `试听 ${c.voice}`}
@@ -93,12 +95,15 @@ export function CompanionVoices({ childId, nickname, provider }: { childId: numb
                   {isPlaying ? <Square size={16} /> : <Play size={16} />}
                   {isPlaying ? "停止" : "试听"}
                 </button>
+              ) : (
+                <span className="voice-play-slot" />
               )}
             </li>
           );
         })}
-      </ul>
-      {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
-    </div>
+        </ul>
+        {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+      </div>
+    </section>
   );
 }

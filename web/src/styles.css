@@ -601,7 +601,7 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
   .fun-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 }
 
-/* 家长端：本周来了哪几天、深夜时段 */
+/* 家长端：本周来了哪几天 */
 .parent-week { display: flex; gap: 6px; }
 .parent-week span {
   width: 44px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 13px;
@@ -609,10 +609,6 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 }
 .parent-week .came, .parent-week .today-came { background: var(--ink); color: #fff; }
 .parent-week .today { border: 2px solid var(--ink); color: var(--ink); }
-.quiet-hours { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
-.quiet-hours legend { padding: 0 4px; font-weight: 700; }
-.quiet-hours .check { flex-direction: row; align-items: center; gap: 8px; }
-.quiet-hours .check input { width: auto; }
 
 /* 家长端：每日星星和伙伴小故事 */
 .star-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -622,20 +618,79 @@ table.skills th, table.skills td { text-align: left; padding: 6px 8px; border-bo
 .friend-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: #faf8f4; }
 .story-line { padding-left: 4px; font-size: 14px; }
 
-/* 家长端：伙伴声音 */
-.voices { border-top: 1px dashed var(--line); padding-top: 16px; }
-.voices h3 { display: flex; align-items: center; gap: 6px; }
+/* 家长端：伙伴声音。没有试听的线路留出按钮那一列，各行下拉框照样对齐 */
 .voice-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .voice-row {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(200px, 300px) 84px; align-items: center; gap: 12px;
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(220px, 320px) 84px; align-items: center; gap: 12px;
   padding: 8px 12px; border-radius: 12px; background: #faf8f4;
 }
-.voice-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: #fff7ec; }
+.voice-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: #fff7ec; }
 .voice-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.voice-play { padding: 8px 10px; }
+.voice-play { padding: 8px 10px; height: 38px; }
+.voice-play-slot { width: 84px; }
 @media (max-width: 599px) {
-  .voice-row { grid-template-columns: 44px minmax(0, 1fr) auto; row-gap: 8px; }
+  .voice-row { grid-template-columns: 40px minmax(0, 1fr) auto; row-gap: 8px; }
   .voice-row select { grid-column: 1 / -1; grid-row: 2; }
+  .voice-play-slot { display: none; }
+}
+
+/* 家长控制台：每个孩子一张卡，卡内分标签页；设置分区左边标题说明、右边两列表单。
+   标签只放短名字，说明放控件下方，同一行的控件才能对齐 */
+.parent-page { max-width: 1040px; display: flex; flex-direction: column; gap: 20px; }
+.parent-head h1 { margin: 0 0 4px; font-size: 24px; }
+.parent-subhead { margin: 16px 0 -8px; font-size: 16px; color: var(--ink-soft); }
+.child-card { padding: 0; overflow: hidden; }
+.child-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px 14px; }
+.child-head h2 { margin: 0 0 4px; font-size: 20px; }
+.line-chip {
+  padding: 4px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.child-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.child-tabs button {
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+  padding: 12px 12px 10px; margin-bottom: -1px; color: var(--ink-soft); white-space: nowrap;
+}
+.child-tabs button.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.child-tab-body { padding: 0 24px 8px; }
+.child-tab-body > .report { border-top: 0; padding: 20px 0 16px; }
+.settings-section {
+  display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding: 22px 0;
+  border-top: 1px solid var(--line);
+}
+.child-tab-body > .settings-section:first-child, .card > .settings-section { border-top: 0; }
+.card > .settings-section { padding: 0; }
+.settings-intro h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 15px; }
+.settings-intro .muted { font-size: 13px; line-height: 1.6; }
+.settings-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; align-items: start; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field.wide, .note.wide { grid-column: 1 / -1; }
+.field-label { font-size: 13px; font-weight: 600; color: var(--ink); }
+.field-hint { font-size: 12px; line-height: 1.5; color: #7b7f8a; }
+.field input, .field select, .time-range input { height: 38px; }
+.field.quiet .check { flex-direction: row; align-items: center; gap: 8px; }
+.field.quiet .check input { width: auto; height: auto; margin: 0; }
+.time-range { display: flex; align-items: center; gap: 10px; }
+.time-range input { width: 140px; }
+.note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--sun-soft); color: #6b5010; font-size: 13px; line-height: 1.6; }
+.form-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.form-actions p { font-size: 14px; }
+.parent-page .numbers { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.parent-page .num strong { font-size: 20px; }
+.report-head { row-gap: 4px; }
+@media (max-width: 899px) {
+  .parent-page .numbers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 719px) {
+  .child-head { padding: 16px 16px 12px; }
+  .child-tabs { padding: 0 8px; gap: 0; }
+  .child-tabs button { flex: 1; padding: 12px 4px 10px; font-size: 14px; }
+  .child-tabs button svg { display: none; }
+  .child-tab-body { padding: 0 16px 8px; }
+  .settings-section { grid-template-columns: 1fr; gap: 12px; padding: 18px 0; }
+  .form-grid { grid-template-columns: 1fr; }
+  .parent-page .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* 2D 伙伴：正方形帧图贴着舞台下沿居中，按舞台的短边缩放，耳朵不会被裁掉 */
