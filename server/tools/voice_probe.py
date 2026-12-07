@@ -402,7 +402,10 @@ async def prepare_child(base: str, api_key: str, provider: str, turn_mode: str, 
             child = ok(resp)
         ok(await parent.patch(f"/api/children/{child['id']}",
                               json={"turn_mode": turn_mode, "daily_minutes_limit": 240, "quiet_on": False}))
-        ok(await parent.put(f"/api/children/{child['id']}/key", json={"provider": provider, "api_key": api_key}))
+        if provider in ("doubao", "seed"):  # 豆包两条线路用服务器的 key，只切线路
+            ok(await parent.patch(f"/api/children/{child['id']}", json={"provider": provider}))
+        else:
+            ok(await parent.put(f"/api/children/{child['id']}/key", json={"provider": provider, "api_key": api_key}))
     kid = httpx.AsyncClient(base_url=base, timeout=30)
     ok(await kid.post("/api/login", json={"username": CHILD[0], "password": CHILD[1]}))
     ok(await kid.post("/api/me/persona", json={"persona_id": persona, "persona_name": persona.title()}))

@@ -34,6 +34,7 @@ from pipecat.turns.user_start import VADUserTurnStartStrategy
 
 from vocakin import config
 from vocakin.config import DoubaoKeys
+from vocakin.voice.doubao import DoubaoSTTService
 from vocakin.voice.seed_realtime import (
     CHUNK_BYTES,
     AudioPacer,
@@ -90,6 +91,8 @@ def test_seed_builds_a_realtime_voice_whose_local_vad_never_interrupts():
     assert isinstance(setup.engine, RealtimeVoice)
     llm = setup.engine.llm
     assert isinstance(llm, SeedRealtimeLLMService) and llm._voice == "en_male_tim_uranus_bigtts"
+    transcriber = setup.engine.transcriber
+    assert isinstance(transcriber, DoubaoSTTService) and transcriber._api_key == "speech-key-1"
     assert llm._ark.api_key == "ark-key-2" and str(llm._ark.base_url).rstrip("/") == config.DOUBAO_LLM_URL
     assert isinstance(setup.user_params.vad_analyzer, SileroVADAnalyzer)
     [start] = setup.user_params.user_turn_strategies.start
@@ -280,7 +283,7 @@ async def test_a_new_reply_closes_one_that_never_got_its_done():
     assert order == ["LLMFullResponseStartFrame", "LLMFullResponseEndFrame"] * 2
 
 
-async def test_childs_transcript_goes_upstream_and_model_text_comes_with_its_audio():
+async def test_seeds_own_transcript_is_not_recorded_and_model_text_comes_with_its_audio():
     async def script(ws, received):
         await child_speaks(received)
         await ws.send(ev("conversation.item.input_audio_transcription.delta", delta="I go"))
@@ -292,7 +295,7 @@ async def test_childs_transcript_goes_upstream_and_model_text_comes_with_its_aud
         await ws.send(ev("response.done", response={"usage": {}}))
 
     r = await run_seed(script, [SleepFrame(0.8)])
-    assert [f.text for f in r["up"] if isinstance(f, TranscriptionFrame)] == ["I go park."]
+    assert not [f for f in r["up"] if isinstance(f, TranscriptionFrame)]  # 孩子的话由单独的识别转写
     assert [f.text for f in r["down"] if isinstance(f, TTSTextFrame)] == ["You went to the park!"]
     assert ("response_created", None) in r["events"] and ("response_completed", None) in r["events"]
 
@@ -483,9 +486,10 @@ async def test_a_rejected_key_is_reported_to_the_pipeline():
 # 计费
 
 
-def test_seed_cost_is_connection_minutes_plus_ark_tokens():
+def test_seed_cost_is_connection_minutes_plus_ark_tokens_and_transcription():
     u = {"usage_seed_connected_ms": 600_000, "usage_llm_input": 1_000_000, "usage_llm_cached": 500_000,
-         "usage_llm_output": 100_000}
+         "usage_llm_output": 100_000, "usage_asr_audio_ms": 1_800_000}
     c = usage_cost.seed_cost(u)
-    # 10 分钟 × 0.2 元；新输入 50 万 × 0.2、缓存 50 万 × 0.04、输出 10 万 × 2.0（元/百万）；7.2 元/美元
-    assert c == pytest.approx({"连接": 2 / 7.2, "文本输入": 0.1 / 7.2, "缓存输入": 0.02 / 7.2, "文本输出": 0.2 / 7.2})
+    # 10 分钟 × 0.2 元；新输入 50 万 × 0.2、缓存 50 万 × 0.04、输出 10 万 × 2.0（元/百万）；识别半小时 × 1 元；7.2 元/美元
+    assert c == pytest.approx({"连接": 2 / 7.2, "识别": 0.5 / 7.2, "文本输入": 0.1 / 7.2, "缓存输入": 0.02 / 7.2,
+                               "文本输出": 0.2 / 7.2})

@@ -189,12 +189,16 @@ def voice_processors(engine: VoiceEngine, user_aggregator: LLMUserAggregator, ch
     """传输输入和输出之间的处理器。
 
     实时模型：孩子转写由模型往上游推，旁路放在用户聚合器后面；模型文字比音频先到，要 SpokenTextAligner 排到音频后面。
-    级联：用户聚合器会吃掉往下游走的转写，旁路要放在识别和聚合器之间（聚合器往上游广播的说话帧旁路也收得到）；
-    合成按句把文字排在该句音频后面，不需要对齐。HoldSilenceGate 只对 Gemini 生效，级联不放。
+    单独转写的实时模型和级联：用户聚合器会吃掉往下游走的转写，旁路要放在识别和聚合器之间（聚合器往上游广播的说话帧
+    旁路也收得到）。实时模式下聚合器把转写记进上下文后推往下游的上下文帧，Seed 只拿来更新对话记录，不回复。
+    级联的合成按句把文字排在该句音频后面，不需要对齐。HoldSilenceGate 只对 Gemini 生效，级联不放。
     """
     match engine:
-        case RealtimeVoice(llm=llm):
+        case RealtimeVoice(llm=llm, transcriber=None):
             return [user_aggregator, child_tap, HoldSilenceGate(hold), llm, HoldOutputGate(hold), SpokenTextAligner()]
+        case RealtimeVoice(llm=llm, transcriber=stt):
+            return [stt, child_tap, user_aggregator, HoldSilenceGate(hold), llm, HoldOutputGate(hold),
+                    SpokenTextAligner()]
         case CascadeVoice(stt=stt, llm=llm, tts=tts):
             return [stt, child_tap, user_aggregator, llm, tts, HoldOutputGate(hold)]
 

@@ -373,7 +373,8 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         changes = body.model_dump(exclude_none=True)
         new_provider = changes.get("provider")
         if new_provider and new_provider != child.provider:
-            if new_provider not in available_providers():
+            # 豆包三段式原型不列在家长页，只给本机实测用接口切
+            if new_provider not in [*available_providers(), *(["doubao"] if config.doubao_keys() else [])]:
                 raise HTTPException(400, "这条线路现在不能选")
             if new_provider in ("openai", "gemini") and child.api_key_provider != new_provider:
                 raise HTTPException(400, f"先在下面保存 {PROVIDER_NAMES[new_provider]} 的 API key，保存 key 时会一起切过去")

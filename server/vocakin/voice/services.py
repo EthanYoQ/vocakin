@@ -70,13 +70,17 @@ Credentials = str | DoubaoKeys
 
 @dataclass(frozen=True)
 class RealtimeVoice:
-    """一个实时模型包办听、想、说：收孩子的音频，出伙伴的音频和文字。"""
+    """一个实时模型包办听、想、说：收孩子的音频，出伙伴的音频和文字。
+
+    transcriber 给自带转写不可靠的模型单独转写孩子的话，只用来落库和写进上下文。
+    """
 
     llm: LLMService
+    transcriber: STTService | None = None
 
     @property
     def services(self) -> tuple[FrameProcessor, ...]:
-        return (self.llm,)
+        return (self.llm,) if self.transcriber is None else (self.transcriber, self.llm)
 
 
 @dataclass(frozen=True)
@@ -312,4 +316,6 @@ def build_voice_setup(
             if turn_mode != "natural":
                 raise ValueError("seed 只支持自然对话")
             llm = SeedRealtimeLLMService(keys=credentials, instructions=instructions, voice=voice, timeline=timeline)
-            return VoiceSetup(RealtimeVoice(llm), _seed_user_params(), _seed_hold(llm))
+            # Seed 自己的转写在回复被取消前后常常只给半句或整句不给（2026-12-07 本地 8 场丢 2 场），孩子的话改用火山流式识别记
+            transcriber = DoubaoSTTService(api_key=credentials.speech, timeline=timeline)
+            return VoiceSetup(RealtimeVoice(llm, transcriber), _seed_user_params(), _seed_hold(llm))

@@ -48,7 +48,7 @@ from vocakin.voice.doubao import (
     tts3_request,
 )
 from vocakin.voice.push_to_talk import PushToTalkUserTurnStrategies
-from vocakin.voice.services import CascadeVoice, build_voice_setup
+from vocakin.voice.services import CascadeVoice, RealtimeVoice, build_voice_setup
 from vocakin.voice.session import voice_processors
 from vocakin.voice.think import HoldState
 from vocakin.voice.timeline import TurnTimeline
@@ -327,3 +327,29 @@ async def test_cascade_pipeline_records_the_childs_transcript():
                                          HoldState(hide_silence=False)))
     await run_test(pipeline, frames_to_send=[TranscriptionFrame("I go park with mother.", "", "t")])
     assert lines == [("child", "I go park with mother.")]
+
+
+class Seen(Passthrough):
+    def __init__(self):
+        super().__init__()
+        self.frames = []
+
+    async def process_frame(self, frame, direction):
+        self.frames.append(frame)
+        await super().process_frame(frame, direction)
+
+
+async def test_realtime_pipeline_with_its_own_transcriber_records_the_child_without_asking_for_a_reply():
+    """Seed 线路孩子的话由单独的识别转写：旁路在用户聚合器前面才落得了库，转写到聚合器为止。"""
+    lines = []
+    recorder = TranscriptRecorder(sink=lambda speaker, text, _at: lines.append((speaker, text)), clock=lambda: None)
+    user_aggregator, _ = LLMContextAggregatorPair(LLMContext(), realtime_service_mode=True,
+                                                  user_params=LLMUserAggregatorParams())
+    model = Seen()
+    engine = RealtimeVoice(llm=model, transcriber=Passthrough())
+    pipeline = Pipeline(voice_processors(engine, user_aggregator, TranscriptTap(recorder, side="child"),
+                                         HoldState(hide_silence=False)))
+    await run_test(pipeline, frames_to_send=[TranscriptionFrame("I played basketball.", "", "t"), SleepFrame(0.3)])
+    assert lines == [("child", "I played basketball.")]
+    # 往下游的上下文帧 Seed 只拿来更新记录，不回复（见 test_seed_realtime 的追加说明测试）
+    assert not [f for f in model.frames if isinstance(f, TranscriptionFrame)]

@@ -64,9 +64,10 @@ def test_server_key_lines_cannot_take_a_parent_key(parent_client, child_id):
     assert save_key(parent_client, child_id, "doubao").status_code == 422
 
 
-def test_cascade_prototype_stays_off_the_parent_page(monkeypatch, parent_client, child_id):
+def test_cascade_prototype_stays_off_the_parent_page_but_probes_can_switch_to_it(monkeypatch, parent_client, child_id):
     with_volcano_keys(monkeypatch)
-    assert patch(parent_client, child_id, provider="doubao").status_code == 400
+    assert "doubao" not in parent_client.get("/api/children").json()[0]["available_providers"]
+    assert patch(parent_client, child_id, provider="doubao").status_code == 200
 
 
 def test_openai_tier_picks_the_model_and_shares_the_key():

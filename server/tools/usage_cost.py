@@ -3,7 +3,8 @@
 数据来自 turn_events 表里的 usage_* 事件（见 vocakin/voice/timeline.py），按事件种类判断一场会话是哪种方案：
 - OpenAI 实时：usage_input_audio 等六项，每次回复一组。不含孩子语音转写（gpt-transcribe 按分钟计）。
 - 豆包级联：usage_llm_* 三项（每次回复一组）、usage_tts_chars（每句）、usage_asr_audio_ms（每句说完和会话结束）。
-- 豆包 Seed-Realtime：usage_seed_connected_ms（会话结束一条），开场白和按钮触发的话另有 usage_llm_* 三项。
+- 豆包 Seed-Realtime：usage_seed_connected_ms（会话结束一条），开场白和按钮触发的话另有 usage_llm_* 三项，
+  孩子的话单独转写另有 usage_asr_audio_ms。
 都不含会后分析和记忆的费用。
 
 用法：
@@ -61,10 +62,11 @@ def cascade_cost(u: dict[str, int], tts_version: str = "3.0") -> dict[str, float
 
 
 def seed_cost(u: dict[str, int]) -> dict[str, float]:
-    """Seed-Realtime 一场的美元费用：连接时长，加上方舟写应用发起的话的 token。"""
+    """Seed-Realtime 一场的美元费用：连接时长，加上方舟写应用发起的话的 token 和单独转写孩子的话。"""
     p = DOUBAO_PRICES
     yuan = {
         "连接": u["usage_seed_connected_ms"] / 60_000 * SEED_PER_MINUTE,
+        "识别": u.get("usage_asr_audio_ms", 0) / 3_600_000 * p["asr_per_hour"],
         "文本输入": (u["usage_llm_input"] - u["usage_llm_cached"]) * p["llm_in"] / 1e6,
         "缓存输入": u["usage_llm_cached"] * p["llm_cached"] / 1e6,
         "文本输出": u["usage_llm_output"] * p["llm_out"] / 1e6,

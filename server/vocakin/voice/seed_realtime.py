@@ -8,6 +8,7 @@
 - 没有可靠的开口事件。孩子开口、说完由本地 VAD 判：驱动形象和开口时长，给 Seed 自己的回复放行（见
   __init__ 里的说明）；伙伴在说应用发起的话时孩子开口，本地停播。模型自己的回复被打断以服务端的
   response.canceled 为准，收到就清空播放。
+- 不推孩子的转写：Seed 的转写在回复被取消前后常常不完整，孩子的话由 services.py 接的火山流式识别单独转写。
 """
 
 import asyncio
@@ -29,7 +30,6 @@ from pipecat.frames.frames import (
     EndFrame,
     Frame,
     InputAudioRawFrame,
-    InterimTranscriptionFrame,
     InterruptionFrame,
     LLMContextFrame,
     LLMFullResponseEndFrame,
@@ -39,7 +39,6 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     StartFrame,
     TextType,
-    TranscriptionFrame,
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
@@ -50,7 +49,6 @@ from pipecat.processors.aggregators.llm_context import LLMContext, standard_mess
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import LLMService
 from pipecat.services.settings import LLMSettings
-from pipecat.utils.time import time_now_iso8601
 
 from .. import config
 from ..config import DoubaoKeys
@@ -312,14 +310,6 @@ class SeedRealtimeLLMService(LLMService):
                 await self.broadcast_interruption()
                 if self._responding:
                     await self._end_response()
-            case "conversation.item.input_audio_transcription.delta":
-                if evt.get("delta"):
-                    await self.push_frame(InterimTranscriptionFrame(evt["delta"], "", time_now_iso8601()),
-                                          FrameDirection.UPSTREAM)
-            case "conversation.item.input_audio_transcription.completed":
-                text = (evt.get("text") or evt.get("transcript") or "").strip()
-                if text:
-                    await self.push_frame(TranscriptionFrame(text, "", time_now_iso8601()), FrameDirection.UPSTREAM)
             case "error":
                 code = _error_code(evt)
                 logger.warning(f"豆包实时语音报错：{code} {(evt.get('error') or {}).get('message', '')[:200]}")
