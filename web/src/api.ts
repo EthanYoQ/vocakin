@@ -1,6 +1,11 @@
 // 后端接口与类型。字段与 server/vocakin/app.py 的响应模型一一对应。
 
-export type Provider = "openai" | "gemini";
+// seed：豆包实时，用服务器的火山 key；doubao：豆包三段式原型，家长页不提供
+export type Provider = "openai" | "gemini" | "seed" | "doubao";
+/** 家长自己填 key 的线路 */
+export type KeyProvider = "openai" | "gemini";
+/** OpenAI 线路的模型档位：standard 是 gpt-realtime-2.1，mini 是 gpt-realtime-2.1-mini，两档用同一个 key */
+export type RealtimeTier = "standard" | "mini";
 export type TurnMode = "natural" | "push_to_talk";
 export type Level = "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
 export const LEVELS: Level[] = ["L1", "L2", "L3", "L4", "L5", "L6"];
@@ -18,6 +23,11 @@ export interface ChildView {
   persona_name: string | null;
   provider: Provider;
   api_key_last4: string | null;
+  /** 保存的 key 属于哪个厂商 */
+  api_key_provider: Provider | null;
+  realtime_tier: RealtimeTier;
+  /** 能切过去的线路；豆包实时要服务器配了火山 key 才有 */
+  available_providers: Provider[];
   daily_minutes_limit: number;
   turn_mode: TurnMode;
   /** 孩子想让伙伴怎么叫自己；还没说过就是 null，伙伴先用昵称并在开场问一句 */

@@ -6,8 +6,11 @@ from datetime import date, datetime, time
 from typing import Literal, get_args
 
 # doubao：豆包识别 + 文本模型 + 合成的级联原型，只在本机实测费用和体验，家长页不提供
-# seed：豆包端到端实时语音 Seed-Realtime，和 doubao 一样用服务端环境变量里的 key，家长页不提供
+# seed：豆包端到端实时语音 Seed-Realtime，和 doubao 一样用服务端环境变量里的 key；服务器配了 key 时家长页可选
 Provider = Literal["openai", "gemini", "doubao", "seed"]
+# OpenAI 线路的模型档位：standard 是 gpt-realtime-2.1，mini 是 gpt-realtime-2.1-mini（约省七成，纠错和安全应对弱一些）。
+# 两档用同一个 key
+RealtimeTier = Literal["standard", "mini"]
 TurnMode = Literal["natural", "push_to_talk"]
 Level = Literal["L1", "L2", "L3", "L4", "L5", "L6"]
 Speaker = Literal["child", "companion"]
@@ -47,6 +50,8 @@ class Child:
     quiet_on: bool = True
     quiet_start: str = "00:00"
     quiet_end: str = "06:00"
+    realtime_tier: RealtimeTier = "standard"
+    api_key_provider: Provider | None = None  # 保存的 key 属于哪个厂商；切线路时用它判断要不要重填
 
     @property
     def name_for_companion(self) -> str:

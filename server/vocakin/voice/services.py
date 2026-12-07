@@ -37,7 +37,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from .. import config
 from ..config import DoubaoKeys
-from ..models import Provider, TurnMode
+from ..models import Provider, RealtimeTier, TurnMode
 from .doubao import DoubaoLLMService, DoubaoSTTService, DoubaoTTSService
 from .push_to_talk import PushToTalkUserTurnStrategies
 from .seed_realtime import SeedRealtimeLLMService
@@ -171,13 +171,13 @@ class TimelineOpenAIRealtimeLLMService(OpenAIRealtimeLLMService):
 
 
 def _openai(api_key: str, instructions: str, voice: str, turn_mode: TurnMode,
-            timeline: TurnTimeline | None) -> OpenAIRealtimeLLMService:
+            timeline: TurnTimeline | None, tier: RealtimeTier = "standard") -> OpenAIRealtimeLLMService:
     return TimelineOpenAIRealtimeLLMService(
         timeline=timeline,
         api_key=api_key,
         base_url=config.OPENAI_REALTIME_URL,
         settings=OpenAIRealtimeLLMService.Settings(
-            model=config.OPENAI_REALTIME_MODEL,
+            model=config.OPENAI_REALTIME_MODELS[tier],
             system_instruction=instructions,
             session_properties=_openai_session(voice, turn_mode),
         ),
@@ -283,11 +283,11 @@ def _realtime_key(provider: Provider, credentials: Credentials) -> str:
 
 def build_voice_setup(
     provider: Provider, credentials: Credentials, instructions: str, voice: str, turn_mode: TurnMode,
-    timeline: TurnTimeline | None = None,
+    timeline: TurnTimeline | None = None, tier: RealtimeTier = "standard",
 ) -> VoiceSetup:
     match provider:
         case "openai":
-            llm = _openai(_realtime_key(provider, credentials), instructions, voice, turn_mode, timeline)
+            llm = _openai(_realtime_key(provider, credentials), instructions, voice, turn_mode, timeline, tier)
             user_params = (LLMUserAggregatorParams(user_turn_strategies=PushToTalkUserTurnStrategies())
                            if turn_mode == "push_to_talk" else LLMUserAggregatorParams())
             return VoiceSetup(RealtimeVoice(llm), user_params, _openai_hold(llm, voice, turn_mode))

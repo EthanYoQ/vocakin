@@ -1,11 +1,23 @@
-import { KeyRound, LockKeyhole, PlugZap, Save, UserPlus } from "lucide-react";
+import { ArrowLeftRight, KeyRound, LockKeyhole, PlugZap, Save, UserPlus } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { api, type ChildView, errorText, LEVELS, type Level, type Provider, type TurnMode } from "../api";
+import {
+  api, type ChildView, errorText, type KeyProvider, LEVELS, type Level, type Provider, type RealtimeTier, type TurnMode,
+} from "../api";
 import { CompanionVoices } from "./CompanionVoices";
 import { ChildReport } from "./ParentReport";
 
-// 首版只上 OpenAI：Gemini 孩子没有会后记忆，分析也没实测
-const PROVIDER_LABELS: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini（实验中）" };
+// Gemini 孩子没有会后记忆，分析也没实测；豆包实时还有孩子第一句偶尔听不全的问题（见 docs/decisions.md）
+const PROVIDER_LABELS: Record<Provider, string> = {
+  openai: "OpenAI",
+  gemini: "Gemini（实验中）",
+  seed: "豆包实时（试验中，用服务器的 key）",
+  doubao: "豆包三段式（原型）",
+};
+const KEY_PROVIDERS: KeyProvider[] = ["openai", "gemini"];
+const TIER_LABELS: Record<RealtimeTier, string> = {
+  standard: "标准：gpt-realtime-2.1",
+  mini: "省钱：gpt-realtime-2.1-mini，约省七成",
+};
 const TURN_MODE_LABELS: Record<TurnMode, string> = { natural: "自然对话", push_to_talk: "按住说话" };
 
 export function ParentPage() {
@@ -107,7 +119,9 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
   const [turnMode, setTurnMode] = useState<TurnMode>(child.turn_mode);
   const [quiet, setQuiet] = useState({ on: child.quiet_on, start: child.quiet_start, end: child.quiet_end });
   const [level, setLevel] = useState<Level>(child.level);
-  const [provider, setProvider] = useState<Provider>(child.provider);
+  const [line, setLine] = useState<Provider>(child.provider);
+  const [tier, setTier] = useState<RealtimeTier>(child.realtime_tier);
+  const [provider, setProvider] = useState<KeyProvider>(child.api_key_provider === "gemini" ? "gemini" : "openai");
   const [apiKey, setApiKey] = useState("");
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -134,12 +148,22 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
       setStatus({ ok: true, text: password ? "设置和新密码已保存" : "设置已保存" });
     });
 
+  const saveLine = () =>
+    run(async () => {
+      const body = { provider: line, realtime_tier: line === "openai" ? tier : undefined };
+      onSaved(await api<ChildView>(`/api/children/${child.id}`, { method: "PATCH", body }));
+      const name = line === "openai" ? `OpenAI ${TIER_LABELS[tier].split("：")[0]}档` : PROVIDER_LABELS[line];
+      setStatus({ ok: true, text: `已切到${name}，下次开聊生效` });
+    });
+
   const saveKey = () =>
     run(async () => {
       const body = { provider, api_key: apiKey };
-      onSaved(await api<ChildView>(`/api/children/${child.id}/key`, { method: "PUT", body }));
+      const saved = await api<ChildView>(`/api/children/${child.id}/key`, { method: "PUT", body });
+      onSaved(saved);
+      setLine(saved.provider);
       setApiKey("");
-      setStatus({ ok: true, text: "key 已加密保存，可以点测试" });
+      setStatus({ ok: true, text: `key 已加密保存，线路也切到了 ${PROVIDER_LABELS[provider]}，可以点测试` });
     });
 
   const testKey = () =>
@@ -238,17 +262,59 @@ function ChildCard({ child, onSaved }: { child: ChildView; onSaved: (c: ChildVie
       </div>
       <div className="grid">
         <label>
-          模型厂商
-          <select value={provider} onChange={(e) => setProvider(e.target.value as Provider)}>
-            {Object.entries(PROVIDER_LABELS).map(([v, label]) => (
+          语音线路（当前：{PROVIDER_LABELS[child.provider]}
+          {child.provider === "openai" ? `，${TIER_LABELS[child.realtime_tier].split("：")[0]}` : ""}）
+          <select value={line} onChange={(e) => setLine(e.target.value as Provider)}>
+            {child.available_providers.map((v) => (
               <option key={v} value={v}>
-                {label}
+                {PROVIDER_LABELS[v]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {line === "openai" && (
+          <label>
+            OpenAI 模型（同一个 key）
+            <select value={tier} onChange={(e) => setTier(e.target.value as RealtimeTier)}>
+              {Object.entries(TIER_LABELS).map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {line === "openai" && tier === "mini" && (
+        <p className="muted">省钱档实测：纠错漏掉少数错误，偶尔连续几轮都纠错；孩子说到危险或难过时不一定改用中文安慰。适合控制费用的账户。</p>
+      )}
+      {line === "seed" && (
+        <p className="muted">豆包实时约比 OpenAI 标准档省六成，只支持自然对话；孩子开场第一句偶尔听不全。</p>
+      )}
+      <div className="row">
+        <button
+          onClick={saveLine}
+          disabled={line === child.provider && (line !== "openai" || tier === child.realtime_tier)}
+        >
+          <ArrowLeftRight size={18} /> 切换线路
+        </button>
+      </div>
+      <div className="grid">
+        <label>
+          填 key 的厂商
+          <select value={provider} onChange={(e) => setProvider(e.target.value as KeyProvider)}>
+            {KEY_PROVIDERS.map((v) => (
+              <option key={v} value={v}>
+                {PROVIDER_LABELS[v]}
               </option>
             ))}
           </select>
         </label>
         <label>
-          API key {child.api_key_last4 ? `（当前 ${PROVIDER_LABELS[child.provider]}，末 4 位 ${child.api_key_last4}）` : "（未配置）"}
+          API key{" "}
+          {child.api_key_last4 && child.api_key_provider
+            ? `（已存 ${PROVIDER_LABELS[child.api_key_provider]}，末 4 位 ${child.api_key_last4}）`
+            : "（未配置）"}
           <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" />
         </label>
       </div>

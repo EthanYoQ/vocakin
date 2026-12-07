@@ -21,6 +21,8 @@ ANALYSIS_PROMPT_PATH = PACKAGE_DIR / "prompts" / "analysis.md"
 # 实时模型，默认值取自 pipecat 1.17.0 各服务的构造默认值。
 # 环境变量只给本机实测用（voice_probe.py 对比 gpt-realtime-2.1-mini 的费用和表现，见 docs/decisions.md）
 OPENAI_REALTIME_MODEL = os.environ.get("VOCAKIN_OPENAI_REALTIME_MODEL", "gpt-realtime-2.1")
+# 家长页按账户选的档位。mini 实测见 docs/decisions.md 2026-12-06：约省七成，但安全话题回中文和连续纠错不如 2.1
+OPENAI_REALTIME_MODELS = {"standard": OPENAI_REALTIME_MODEL, "mini": "gpt-realtime-2.1-mini"}
 GEMINI_LIVE_MODEL = "models/gemini-3.8-live"
 # 走代理或本地联调时可改，默认是 OpenAI 官方地址（pipecat 默认值）
 OPENAI_REALTIME_URL = os.environ.get("VOCAKIN_OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")

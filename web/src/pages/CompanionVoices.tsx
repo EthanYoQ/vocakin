@@ -60,7 +60,7 @@ export function CompanionVoices({ childId, nickname, provider }: { childId: numb
           <AudioLines size={18} /> 伙伴声音
         </h3>
         <p className="muted">
-          只对 {nickname} 生效，下次通话起用新声音。{canPreview ? "" : "Gemini 线路暂时没有试听。"}
+          只对 {nickname} 生效，下次通话起用新声音。{canPreview ? "" : "这条线路暂时没有试听。"}
         </p>
       </div>
       <ul className="voice-rows">

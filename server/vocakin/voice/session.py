@@ -26,7 +26,7 @@ from pipecat.workers.runner import WorkerRunner
 from .. import config
 from ..db import Database, now_utc
 from ..instructions import AWAY_MESSAGE, HELP_MESSAGES, REST_MESSAGE, WRAP_UP_MESSAGE
-from ..models import Goal, Provider, TurnMode
+from ..models import Goal, Provider, RealtimeTier, TurnMode
 from .transcript import SpokenTextAligner, TranscriptRecorder, TranscriptTap
 from .services import CascadeVoice, Credentials, RealtimeVoice, VoiceEngine, build_voice_setup
 from .timeline import TurnTimeline, TurnTimelineObserver
@@ -83,6 +83,7 @@ class SessionPlan:
     goal: Goal
     opening: str  # 开场时追加给模型的那条说明：接着聊、问称呼、小故事、话题卡或随便聊的问候
     story_level: int | None = None  # 开场讲的小故事；记在会话行上，伙伴开过口才算讲过
+    realtime_tier: RealtimeTier = "standard"  # 只对 OpenAI 线路生效
 
 
 class SessionHandle:
@@ -216,7 +217,8 @@ async def _run_session(transport: BaseTransport, plan: SessionPlan, db: Database
         sink=lambda kind, at, detail: db.add_turn_event(session.id, kind, at, detail),
         clock=now_utc,
     )
-    setup = build_voice_setup(plan.provider, plan.credentials, plan.instructions, plan.voice, plan.turn_mode, timeline)
+    setup = build_voice_setup(plan.provider, plan.credentials, plan.instructions, plan.voice, plan.turn_mode, timeline,
+                              plan.realtime_tier)
     think = ThinkHold(setup.hold)
     context = LLMContext()
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(

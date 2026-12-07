@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
@@ -33,6 +33,7 @@ from .usage import in_quiet_hours, quiet_reason, remaining_seconds_today, second
 from .voice.rtc_network import announce_public_ip, limit_ice_ports
 from .voice.services import Credentials
 from .voice.session import (
+    PROVIDER_NAMES,
     OneSessionPerChild,
     SessionHandle,
     SessionPlan,
@@ -48,6 +49,7 @@ from .models import (
     Parent,
     Persona,
     Provider,
+    RealtimeTier,
     Role,
     SessionBrief,
     TopicCard,
@@ -109,10 +111,16 @@ class ChildUpdate(BaseModel):
     quiet_on: bool | None = None
     quiet_start: str | None = Field(default=None, pattern=HHMM)
     quiet_end: str | None = Field(default=None, pattern=HHMM)
+    provider: Provider | None = None  # 切线路；OpenAI、Gemini 要先存过这家的 key，豆包实时用服务器的 key
+    realtime_tier: RealtimeTier | None = None
+
+
+# 家长自己填 key 的线路
+KeyProvider = Literal["openai", "gemini"]
 
 
 class KeyBody(BaseModel):
-    provider: Provider
+    provider: KeyProvider
     api_key: str = Field(min_length=8, max_length=512)
 
 
@@ -138,6 +146,9 @@ class ChildView(BaseModel):
     persona_name: str | None
     provider: Provider
     api_key_last4: str | None
+    api_key_provider: Provider | None
+    realtime_tier: RealtimeTier
+    available_providers: list[Provider]  # 家长页能选的线路；豆包实时要服务器配了火山 key 才出现
     daily_minutes_limit: int
     turn_mode: TurnMode
     call_name: str | None
@@ -230,6 +241,9 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         except InvalidToken:
             return None
 
+    def available_providers() -> list[Provider]:
+        return ["openai", "gemini", *(["seed"] if config.doubao_keys() else [])]
+
     def child_view(child: Child) -> ChildView:
         last4 = key_last4(child)
         # 选过的角色下线了，就当作还没选，前端会带孩子重新选一个
@@ -238,7 +252,8 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             id=child.id, nickname=child.nickname, grade=child.grade, username=child.username,
             level=child.level, level_source=child.level_source,
             persona_id=child.persona_id if chosen else None, persona_name=child.persona_name if chosen else None,
-            provider=child.provider, api_key_last4=last4,
+            provider=child.provider, api_key_last4=last4, api_key_provider=child.api_key_provider,
+            realtime_tier=child.realtime_tier, available_providers=available_providers(),
             daily_minutes_limit=child.daily_minutes_limit, turn_mode=child.turn_mode, call_name=child.call_name,
             quiet_on=bool(child.quiet_on), quiet_start=child.quiet_start, quiet_end=child.quiet_end,
         )
@@ -356,6 +371,12 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
     @app.patch("/api/children/{child_id}")
     def update_child(body: ChildUpdate, child: Annotated[Child, Depends(owned_child)]) -> ChildView:
         changes = body.model_dump(exclude_none=True)
+        new_provider = changes.get("provider")
+        if new_provider and new_provider != child.provider:
+            if new_provider not in available_providers():
+                raise HTTPException(400, "这条线路现在不能选")
+            if new_provider in ("openai", "gemini") and child.api_key_provider != new_provider:
+                raise HTTPException(400, f"先在下面保存 {PROVIDER_NAMES[new_provider]} 的 API key，保存 key 时会一起切过去")
         if "password" in changes:
             changes["password_hash"] = hash_password(changes.pop("password"))
         if "level" in changes:
@@ -375,13 +396,14 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
     @app.put("/api/children/{child_id}/key")
     def save_key(body: KeyBody, child: Annotated[Child, Depends(owned_child)]) -> ChildView:
         encrypted = cipher.encrypt(body.api_key.strip())
-        return child_view(db.update_child(child.id, provider=body.provider, api_key_encrypted=encrypted))
+        return child_view(db.update_child(child.id, provider=body.provider, api_key_encrypted=encrypted,
+                                          api_key_provider=body.provider))
 
     @app.post("/api/children/{child_id}/key/test")
     async def test_key(child: Annotated[Child, Depends(owned_child)]) -> dict:
-        if not child.api_key_encrypted:
+        if not child.api_key_encrypted or child.api_key_provider not in ("openai", "gemini"):
             raise HTTPException(400, "还没有保存 API key")
-        result = await check_key(child.provider, cipher.decrypt(child.api_key_encrypted))
+        result = await check_key(child.api_key_provider, cipher.decrypt(child.api_key_encrypted))
         return {"ok": result.ok, "message": result.message}
 
     def voices_view(child: Child) -> VoicesView:
@@ -487,6 +509,7 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
             voice=voice, turn_mode=child.turn_mode, remaining_seconds=left,
             goal=brief.goal, opening=opening_message(brief, child),
             story_level=brief.story.level if tells_story(brief, child) else None,
+            realtime_tier=child.realtime_tier,
         )
 
     @app.get("/api/session/preflight")

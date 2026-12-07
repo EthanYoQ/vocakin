@@ -158,6 +158,8 @@ MIGRATIONS = (
     ("children", "quiet_on", "INTEGER NOT NULL DEFAULT 1"),
     ("children", "quiet_start", "TEXT NOT NULL DEFAULT '00:00'"),
     ("children", "quiet_end", "TEXT NOT NULL DEFAULT '06:00'"),
+    ("children", "realtime_tier", "TEXT NOT NULL DEFAULT 'standard'"),
+    ("children", "api_key_provider", "TEXT"),
 )
 REPORT_SCHEMA_VERSION = 1
 OP_ORDER = {"delete": 0, "update": 1, "add": 2}
@@ -239,6 +241,12 @@ class Database:
             # 不是家长设的。只改一次，之后家长再设 22:00 不受影响
             self._conn.execute("UPDATE children SET quiet_start = '00:00' WHERE quiet_start = '22:00'")
             self._conn.execute("PRAGMA user_version = 1")
+        if version < 2:
+            # 以前 key 只能和线路一起存，OpenAI、Gemini 账户的 key 就属于当前线路；豆包线路的测试账户不知道原来的 key 属于谁，
+            # 切回去时重填
+            self._conn.execute("UPDATE children SET api_key_provider = provider "
+                               "WHERE api_key_encrypted IS NOT NULL AND provider IN ('openai', 'gemini')")
+            self._conn.execute("PRAGMA user_version = 2")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
