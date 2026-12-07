@@ -367,6 +367,71 @@ async def test_a_reply_cut_off_because_the_child_kept_talking_does_not_use_up_th
     assert not [m for m in r["received"] if m["type"] == "response.cancel"]
 
 
+async def test_a_reply_seed_starts_right_after_the_opening_is_cancelled_at_once():
+    """开场白说完 Seed 马上用同一个 question_id 再起一条、迟迟不出字；挂到孩子开口，那句孩子的话就没有转写了
+    （2026-12-07 服务器实测）。所以一起就取消，回执也不能当成孩子插话。"""
+    pcm = base64.b64encode(bytes(480)).decode()
+
+    async def script(ws, received):
+        await wait_for(received, "speech_text_buffer.commit")
+        await ws.send(ev("response.created", question_id="q1"))
+        await ws.send(ev("response.output_audio.started", question_id="q2", response_id="say", tts_type="chat_tts_text"))
+        await ws.send(ev("response.output_audio.delta", delta=pcm))
+        await ws.send(ev("response.output_audio.done", question_id="q2", response_id="say"))
+        await ws.send(ev("response.created", question_id="q1"))
+        await wait_for(received, "response.cancel")
+        await ws.send(ev("response.output_text.delta", question_id="q1", response_id="own", delta="Tell me!"))
+        await ws.send(ev("response.canceled", question_id="q1"))
+        await ws.send(ev("response.done", response={"usage": {}}))
+
+    r = await run_seed(script, [LLMContextFrame(opening_context()), SleepFrame(1.0)])
+    assert [m["type"] for m in r["received"]].count("response.cancel") == 1
+    assert not any(isinstance(f, InterruptionFrame) for f in r["down"])
+    assert "".join(f.text for f in r["down"] if isinstance(f, TTSTextFrame)) == "Hi Kiki! How was school?"
+
+
+async def test_seed_starting_on_its_own_as_the_opening_is_sent_does_not_cost_the_opening():
+    """会话刚开始 Seed 自己起的那条和开场白的 response.created 几乎同时到，分不清哪个是开场白的
+    （2026-12-07 服务器实测，开场白被当成自发回复取消）。等开场白音频收完再取消。"""
+    pcm = base64.b64encode(bytes(480)).decode()
+
+    async def script(ws, received):
+        await wait_for(received, "speech_text_buffer.commit")
+        await ws.send(ev("response.created", question_id="own"))
+        await ws.send(ev("response.output_text.delta", question_id="own", response_id="r0", delta="Hello!"))
+        await ws.send(ev("response.created", question_id="q1"))
+        await ws.send(ev("response.output_audio.started", question_id="q2", response_id="say", tts_type="chat_tts_text"))
+        await ws.send(ev("response.output_audio.delta", delta=pcm))
+        await asyncio.sleep(0.2)
+        assert not [m for m in received if m["type"] == "response.cancel"]
+        await ws.send(ev("response.output_audio.done", question_id="q2", response_id="say"))
+        await wait_for(received, "response.cancel")
+        await ws.send(ev("response.canceled", question_id="own"))
+
+    r = await run_seed(script, [LLMContextFrame(opening_context()), SleepFrame(1.0)])
+    assert [m["type"] for m in r["received"]].count("response.cancel") == 1
+    assert not any(isinstance(f, InterruptionFrame) for f in r["down"])
+    assert "".join(f.text for f in r["down"] if isinstance(f, TTSTextFrame)) == "Hi Kiki! How was school?"
+    assert len([f for f in r["down"] if isinstance(f, TTSAudioRawFrame)]) == 1
+
+
+async def test_when_seed_cuts_the_opening_short_the_cancel_goes_out_once_it_has_played():
+    """Seed 自己起新回复时会截断还没发完的开场白，开场白再也收不到 output_audio.done（2026-12-07 实测）。"""
+    async def script(ws, received):
+        await wait_for(received, "speech_text_buffer.commit")
+        await ws.send(ev("response.created", question_id="q1"))
+        await ws.send(ev("response.output_audio.started", question_id="q2", response_id="say", tts_type="chat_tts_text"))
+        await ws.send(ev("response.output_audio.delta", delta=base64.b64encode(bytes(480)).decode()))
+        await ws.send(ev("response.created", question_id="q1"))
+        await asyncio.sleep(0.2)
+        assert not [m for m in received if m["type"] == "response.cancel"]
+        await received.llm.queue_frame(BotStoppedSpeakingFrame())
+        await wait_for(received, "response.cancel")
+
+    r = await run_seed(script, [LLMContextFrame(opening_context()), SleepFrame(1.0)])
+    assert [m["type"] for m in r["received"]].count("response.cancel") == 1
+
+
 async def say_then_child_speaks(bot_frames):
     async def script(ws, received):
         await ws.send(ev("response.created", question_id="q1"))

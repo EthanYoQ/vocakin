@@ -144,9 +144,10 @@ class SeedRealtimeLLMService(LLMService):
         self._audio_r: str | None = None
         self._playing_say = False  # 最近开始的音频是应用发起的话
         self._may_reply = False
+        self._say_pending = False  # 已提交应用发起的话，它的音频还没开始
         self._say_r: str | None = None  # 应用发起的话的音频还在收
         self._cancel_after_say = False  # 收完再取消，现在取消会把应用发起的话一起掐掉
-        self._dropped_q: str | None = None
+        self._dropped_qs: set[str | None] = set()  # 自己取消的，服务端回 response.canceled 时不当成孩子插话
         self._bot_speaking = False  # 输出端还在播伙伴的声音
 
     def service_metadata_frame(self) -> LLMServiceMetadataFrame:
@@ -197,6 +198,7 @@ class SeedRealtimeLLMService(LLMService):
         self._closing = True
         if self._say_task:
             await self.cancel_task(self._say_task)
+        await self._ark.close()  # 每场一个客户端，不关的话连接池一直留在内存里
         for task in self._tasks:
             await self.cancel_task(task)
         if self._ws:
@@ -227,7 +229,7 @@ class SeedRealtimeLLMService(LLMService):
                 evt = json.loads(message)
                 kind = evt.get("type", "")
                 if kind != "response.output_audio.delta" and not kind.endswith("transcription.delta"):
-                    logger.debug(f"Seed 事件 {kind} q={evt.get('question_id')} r={evt.get('response_id')} "
+                    logger.trace(f"Seed 事件 {kind} q={evt.get('question_id')} r={evt.get('response_id')} "
                                  f"tts={evt.get('tts_type')} 文字={len(evt.get('delta') or evt.get('text') or '')}")
                 await self._handle_event(kind, evt)
         except websockets.ConnectionClosed as e:
@@ -253,11 +255,21 @@ class SeedRealtimeLLMService(LLMService):
                 self._audio_bytes = 0
                 self._record("response_created")
                 await self.push_frame(LLMFullResponseStartFrame())
+                q = evt.get("question_id")
                 if self._held:
-                    self._dropped_q = evt.get("question_id")
+                    self._dropped_qs.add(q)
                     await self._send("response.cancel")
+                elif not self._may_reply and not self._say_pending:
+                    # 开场白说完 Seed 常马上再起一条、迟迟不出字，孩子一开口才被它自己取消，而那一整句孩子的话
+                    # 就再也没有转写（2026-12-07 服务器实测，四场长会话第一句都丢或被切碎）。所以一起就取消。
+                    # 应用发起的话还没开始出声时不在这里判：会话刚开始 Seed 自己起的那条和它的 created 分不清先后
+                    logger.debug("Seed 没人说话就要开口，取消")
+                    self._dropped_qs.add(q)
+                    await self._cancel_unprompted()
             case "response.output_audio.started":
                 spoken = evt.get("tts_type") == SPOKEN_TEXT_TTS_TYPE
+                if spoken:
+                    self._say_pending = False
                 await self._admit(evt, spoken)
                 self._audio_r = evt.get("response_id")
                 self._playing_say = spoken
@@ -270,10 +282,7 @@ class SeedRealtimeLLMService(LLMService):
                         self._say_text = None
             case "response.output_audio.done":
                 if self._say_r is not None and evt.get("response_id") == self._say_r:
-                    self._say_r = None
-                    if self._cancel_after_say:
-                        self._cancel_after_say = False
-                        await self._send("response.cancel")
+                    await self._send_deferred_cancel()
             case "response.output_audio.delta":
                 if not self._responding or not self._streams.get(self._audio_r, True):
                     return  # 已经取消的回复迟到的音频，或者没放行的那条
@@ -291,8 +300,8 @@ class SeedRealtimeLLMService(LLMService):
                 if self._responding:
                     self._record("response_completed")
                     await self._end_response()
-            case "response.canceled" if evt.get("question_id") is not None and evt.get("question_id") == self._dropped_q:
-                self._dropped_q = None  # 上面自己取消的那次，不能当成孩子插话去清正在播的音频
+            case "response.canceled" if evt.get("question_id") in self._dropped_qs:
+                self._dropped_qs.discard(evt.get("question_id"))  # 自己取消的那次，不能当成孩子插话去清正在播的音频
             case "response.canceled":
                 # 服务端判定孩子开口打断，清掉还没播的音频。音频比实时快得多，常常先收到 response.done、
                 # 孩子插话时才收到 response.canceled（2026-12-07 实测），这时播放器里还排着没播的音频，同样要清
@@ -320,18 +329,32 @@ class SeedRealtimeLLMService(LLMService):
         r = evt.get("response_id")
         if r in self._streams:
             return self._streams[r]
+        if not spoken_text and evt.get("question_id") in self._dropped_qs:
+            self._streams[r] = False  # 已经取消了
+            return False
         allowed = spoken_text or self._may_reply
         self._streams[r] = allowed
         if allowed and not spoken_text:
             self._may_reply = False
         if not allowed:
             logger.debug("Seed 没人说话就自己开口，不播")
-            self._dropped_q = evt.get("question_id")
-            if self._say_r is not None:
-                self._cancel_after_say = True
-            else:
-                await self._send("response.cancel")
+            self._dropped_qs.add(evt.get("question_id"))
+            await self._cancel_unprompted()
         return allowed
+
+    async def _cancel_unprompted(self) -> None:
+        if self._say_pending or self._say_r is not None:
+            # 应用发起的话还在等或还在收，现在取消会把它一起掐掉
+            self._cancel_after_say = True
+        else:
+            await self._send("response.cancel")
+
+    async def _send_deferred_cancel(self) -> None:
+        # 应用发起的话音频收完，或者被 Seed 自己截断、收不到 done 但本地已经播完
+        self._say_r = None
+        if self._cancel_after_say:
+            self._cancel_after_say = False
+            await self._send("response.cancel")
 
     async def _push_text(self, text: str) -> None:
         # 和 OpenAI 实时服务一样：LLMTextFrame 给 RTVI 的伙伴文字事件用，不进上下文；TTSTextFrame 进上下文和转写
@@ -364,6 +387,8 @@ class SeedRealtimeLLMService(LLMService):
             self._bot_speaking = True
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._bot_speaking = False
+            if not self._say_pending:
+                await self._send_deferred_cancel()
         elif isinstance(frame, InputAudioRawFrame):
             audio = frame.audio
             if frame.sample_rate != IN_RATE:
@@ -417,6 +442,7 @@ class SeedRealtimeLLMService(LLMService):
             return
         logger.debug(f"方舟写好应用发起的话，{len(text)} 字")
         self._say_text = text
+        self._say_pending = True
         await self._send("speech_text_buffer.commit", text=text)
 
     # ---- 等我想想 ----

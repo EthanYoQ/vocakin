@@ -32,7 +32,7 @@ from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
 from pipecat.turns.user_start import VADUserTurnStartStrategy
-from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy, TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from .. import config
@@ -264,11 +264,14 @@ def _seed_hold(llm: SeedRealtimeLLMService) -> HoldBehavior:
 
 
 def _seed_user_params() -> LLMUserAggregatorParams:
-    # 断句和打断都由 Seed 服务端做。本地 VAD 只给形象状态、开口时长和"等我想想"判断孩子是否说完，
-    # 不打断伙伴：本地误判打断而服务端没取消时，后面的音频会接着播出半句
+    # 断句和打断都由 Seed 服务端做。本地 VAD 给形象状态、开口时长、"等我想想"判断孩子是否说完，以及给 Seed
+    # 自己的回复放行；不打断伙伴：本地误判打断而服务端没取消时，后面的音频会接着播出半句。
+    # 停口只按静音超时判，不用默认的 smart turn：它每场会话让进程多占约 25 MB 且不释放（2026-12-07 本地实测）
     return LLMUserAggregatorParams(
         vad_analyzer=SileroVADAnalyzer(),
-        user_turn_strategies=UserTurnStrategies(start=[VADUserTurnStartStrategy(enable_interruptions=False)]),
+        user_turn_strategies=UserTurnStrategies(
+            start=[VADUserTurnStartStrategy(enable_interruptions=False)],
+            stop=[SpeechTimeoutUserTurnStopStrategy(wait_for_transcript=False)]),
     )
 
 
