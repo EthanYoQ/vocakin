@@ -25,5 +25,10 @@
     {"id": "en_male_tim_uranus_bigtts", "label": "英文男声"},
     {"id": "en_female_dacey_uranus_bigtts", "label": "英文女声"},
     {"id": "en_female_stokie_uranus_bigtts", "label": "英文女声（清亮）"}
+  ],
+  "seed": [
+    {"id": "en_male_tim_uranus_bigtts", "label": "英文男声"},
+    {"id": "en_female_dacey_uranus_bigtts", "label": "英文女声"},
+    {"id": "en_female_stokie_uranus_bigtts", "label": "英文女声（清亮）"}
   ]
 }

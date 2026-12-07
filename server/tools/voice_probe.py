@@ -1149,7 +1149,7 @@ async def main() -> None:
                     help="webrtc 走 /api/offer，ws 走 /api/ws（浏览器的备用线路）")
     ap.add_argument("--env-file", type=Path, default=REPO_DIR / ".env",
                     help="读 OPENAI_API_KEY 的 .env 路径；产物里也按它查豆包 key 有没有泄漏")
-    ap.add_argument("--provider", choices=["openai", "gemini", "doubao"], default="openai")
+    ap.add_argument("--provider", choices=["openai", "gemini", "doubao", "seed"], default="openai")
     ap.add_argument("--persona", default="bengbeng")
     ap.add_argument("--label", default="", help="写进结果，用来区分参数组")
     ap.add_argument("--port", type=int, default=8765)

@@ -151,7 +151,7 @@ def button_message(msg_type: str, data: dict | None) -> LLMMessagesAppendFrame |
     return None
 
 
-PROVIDER_NAMES: dict[Provider, str] = {"openai": "OpenAI", "gemini": "Gemini", "doubao": "豆包"}
+PROVIDER_NAMES: dict[Provider, str] = {"openai": "OpenAI", "gemini": "Gemini", "doubao": "豆包", "seed": "豆包实时"}
 
 
 def llm_failure_text(provider: Provider) -> str:

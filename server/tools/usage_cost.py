@@ -3,6 +3,7 @@
 数据来自 turn_events 表里的 usage_* 事件（见 vocakin/voice/timeline.py），按事件种类判断一场会话是哪种方案：
 - OpenAI 实时：usage_input_audio 等六项，每次回复一组。不含孩子语音转写（gpt-transcribe 按分钟计）。
 - 豆包级联：usage_llm_* 三项（每次回复一组）、usage_tts_chars（每句）、usage_asr_audio_ms（每句说完和会话结束）。
+- 豆包 Seed-Realtime：usage_seed_connected_ms（会话结束一条），开场白和按钮触发的话另有 usage_llm_* 三项。
 都不含会后分析和记忆的费用。
 
 用法：
@@ -27,6 +28,8 @@ PRICES = {
 CNY_PER_USD = 7.2
 DOUBAO_PRICES = {"asr_per_hour": 1.0, "llm_in": 0.2, "llm_cached": 0.04, "llm_out": 2.0}
 DOUBAO_TTS_PER_10K_CHARS = {"2.0": 3.0, "3.0": 1.5}
+# Seed-Realtime 按连接时长计费，每分钟 0.2 元（2026-12-07 豆包语音模型价格页）
+SEED_PER_MINUTE = 0.2
 
 CASCADE_KINDS = {"usage_llm_input", "usage_llm_cached", "usage_llm_output", "usage_tts_chars", "usage_asr_audio_ms"}
 
@@ -53,6 +56,18 @@ def cascade_cost(u: dict[str, int], tts_version: str = "3.0") -> dict[str, float
         "缓存输入": u["usage_llm_cached"] * p["llm_cached"] / 1e6,
         "文本输出": u["usage_llm_output"] * p["llm_out"] / 1e6,
         "合成": u["usage_tts_chars"] / 10_000 * DOUBAO_TTS_PER_10K_CHARS[tts_version],
+    }
+    return {k: v / CNY_PER_USD for k, v in yuan.items()}
+
+
+def seed_cost(u: dict[str, int]) -> dict[str, float]:
+    """Seed-Realtime 一场的美元费用：连接时长，加上方舟写应用发起的话的 token。"""
+    p = DOUBAO_PRICES
+    yuan = {
+        "连接": u["usage_seed_connected_ms"] / 60_000 * SEED_PER_MINUTE,
+        "文本输入": (u["usage_llm_input"] - u["usage_llm_cached"]) * p["llm_in"] / 1e6,
+        "缓存输入": u["usage_llm_cached"] * p["llm_cached"] / 1e6,
+        "文本输出": u["usage_llm_output"] * p["llm_out"] / 1e6,
     }
     return {k: v / CNY_PER_USD for k, v in yuan.items()}
 
@@ -84,7 +99,13 @@ def main() -> None:
     totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for sid in sorted(usage):
         u = usage[sid]
-        if is_cascade(u):
+        counted = f"{replies[sid]} 次回复"
+        if "usage_seed_connected_ms" in u:
+            counted = f"方舟写 {replies[sid]} 句"  # Seed 自己的回复不单独计费，这里只数方舟写的应用发起的话
+            scheme, c = "豆包实时", seed_cost(u)
+            cache_rate = u["usage_llm_cached"] / max(1, u["usage_llm_input"])
+            extra = f"，连接 {u['usage_seed_connected_ms'] / 60000:.1f} 分钟"
+        elif is_cascade(u):
             scheme, c = "豆包级联", cascade_cost(u, args.tts)
             fresh_in = u["usage_llm_input"]
             cache_rate = u["usage_llm_cached"] / max(1, fresh_in)
@@ -97,7 +118,7 @@ def main() -> None:
         dollars = sum(c.values())
         mins = minutes.get(sid, 0)
         per_min = f"{dollars / mins:.4f}/分钟" if mins else "-"
-        print(f"会话 {sid}（{scheme}）：{replies[sid]} 次回复，{mins:.1f} 分钟，${dollars:.4f}（{per_min}），"
+        print(f"会话 {sid}（{scheme}）：{counted}，{mins:.1f} 分钟，${dollars:.4f}（{per_min}），"
               f"输入缓存命中 {cache_rate:.0%}{extra}，"
               + "，".join(f"{k} ${v:.4f}" for k, v in c.items()))
         for k, v in c.items():

@@ -60,6 +60,8 @@ TurnEventKind = Literal[
     "usage_llm_output",
     "usage_tts_chars",
     "usage_asr_audio_ms",
+    # Seed-Realtime 按连接时长计费，会话结束记一条，detail 是连接毫秒数。开场白和按钮触发的话另记 usage_llm_* 三项
+    "usage_seed_connected_ms",
 ]
 
 TurnEventSink = Callable[[TurnEventKind, datetime, int | None], None]

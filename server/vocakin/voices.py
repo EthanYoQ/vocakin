@@ -32,7 +32,9 @@ def is_voice(provider: Provider, voice: str) -> bool:
 
 
 def default_voice(persona: Persona, provider: Provider) -> str:
-    return {"openai": persona.voice_openai, "gemini": persona.voice_gemini, "doubao": persona.voice_doubao}[provider]
+    return {"openai": persona.voice_openai, "gemini": persona.voice_gemini, "doubao": persona.voice_doubao,
+            # Seed-Realtime 支持合成 2.0 的音色，和豆包级联共用一套
+            "seed": persona.voice_doubao}[provider]
 
 
 def voice_for(persona: Persona, provider: Provider, overrides: dict[str, str]) -> str:

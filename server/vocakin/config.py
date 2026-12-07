@@ -76,6 +76,13 @@ DOUBAO_LLM_MODEL = "doubao-seed-2-0-mini-260428"
 # 2026-12-06 服务器实测改 2 秒后这些句子说完到判停从 3.4 秒降到 2.4 秒。想词停顿会不会被抢话还没在服务器上测
 DOUBAO_SMART_TURN_STOP_SECS = float(os.environ.get("VOCAKIN_DOUBAO_STOP_SECS", 2.0))
 
+# 豆包端到端实时语音 Doubao-Seed-Realtime-1.0，key 用服务端环境变量里的语音 key（DoubaoKeys.speech），
+# 开场白和按钮触发的话由方舟文本模型（DOUBAO_LLM_MODEL）写，见 voice/seed_realtime.py
+SEED_REALTIME_URL = "wss://openspeech.bytedance.com/api/v3/realtime"
+SEED_REALTIME_MODEL = "1.3.0.0"  # 文档里的固定值
+# 应用发起的一句话交给方舟写的上限，超时就不说了
+SEED_SAY_TIMEOUT_SECONDS = 10.0
+
 
 @dataclass(frozen=True)
 class DoubaoKeys:

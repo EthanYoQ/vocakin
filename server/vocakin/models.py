@@ -6,7 +6,8 @@ from datetime import date, datetime, time
 from typing import Literal, get_args
 
 # doubao：豆包识别 + 文本模型 + 合成的级联原型，只在本机实测费用和体验，家长页不提供
-Provider = Literal["openai", "gemini", "doubao"]
+# seed：豆包端到端实时语音 Seed-Realtime，和 doubao 一样用服务端环境变量里的 key，家长页不提供
+Provider = Literal["openai", "gemini", "doubao", "seed"]
 TurnMode = Literal["natural", "push_to_talk"]
 Level = Literal["L1", "L2", "L3", "L4", "L5", "L6"]
 Speaker = Literal["child", "companion"]

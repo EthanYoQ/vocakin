@@ -1,6 +1,7 @@
 """按孩子的厂商和对话模式构造语音服务。只构造对象，不联网，便于测试。
 
-OpenAI、Gemini 是一个实时模型包办听、想、说（RealtimeVoice）；豆包原型是识别、文本模型、合成三段（CascadeVoice）。
+OpenAI、Gemini、豆包 Seed-Realtime 是一个实时模型包办听、想、说（RealtimeVoice）；
+豆包级联原型是识别、文本模型、合成三段（CascadeVoice）。
 session.py 按这两种形态组管线。
 """
 
@@ -30,6 +31,7 @@ from pipecat.services.openai.realtime.events import (
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
+from pipecat.turns.user_start import VADUserTurnStartStrategy
 from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
@@ -38,6 +40,7 @@ from ..config import DoubaoKeys
 from ..models import Provider, TurnMode
 from .doubao import DoubaoLLMService, DoubaoSTTService, DoubaoTTSService
 from .push_to_talk import PushToTalkUserTurnStrategies
+from .seed_realtime import SeedRealtimeLLMService
 from .timeline import RESPONSE_STATUS_KINDS, TurnTimeline
 
 
@@ -61,7 +64,7 @@ def _no_frames(_held: bool) -> list[Frame]:
     return []
 
 
-# 实时厂商用孩子档案里的一个 key；豆包原型用服务端环境变量里的两个 key
+# OpenAI、Gemini 用孩子档案里的一个 key；豆包两条线路用服务端环境变量里的两个 key
 Credentials = str | DoubaoKeys
 
 
@@ -250,6 +253,25 @@ def _doubao_user_params(turn_mode: TurnMode) -> LLMUserAggregatorParams:
     )
 
 
+def _seed_hold(llm: SeedRealtimeLLMService) -> HoldBehavior:
+    """Seed 的断句关不掉：按住期间它一开口就取消（服务里做），松开时孩子说完过一轮就请模型回复。"""
+
+    def server_frames(held: bool) -> list[Frame]:
+        llm.hold(held)
+        return []
+
+    return HoldBehavior(server_frames=server_frames, reply_if_turn_ended=True, cancel_reply=llm.cancel_response)
+
+
+def _seed_user_params() -> LLMUserAggregatorParams:
+    # 断句和打断都由 Seed 服务端做。本地 VAD 只给形象状态、开口时长和"等我想想"判断孩子是否说完，
+    # 不打断伙伴：本地误判打断而服务端没取消时，后面的音频会接着播出半句
+    return LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+        user_turn_strategies=UserTurnStrategies(start=[VADUserTurnStartStrategy(enable_interruptions=False)]),
+    )
+
+
 def _realtime_key(provider: Provider, credentials: Credentials) -> str:
     if not isinstance(credentials, str):
         raise TypeError(f"{provider} 用孩子档案里的一个 key")
@@ -281,3 +303,10 @@ def build_voice_setup(
             # 断句在本地，按住期间孩子说完一轮也会生成回复，被 HoldOutputGate 丢掉；松开时再请模型回复
             hold = HoldBehavior(server_frames=_no_frames, reply_if_turn_ended=turn_mode == "natural")
             return VoiceSetup(_doubao(credentials, instructions, voice, timeline), _doubao_user_params(turn_mode), hold)
+        case "seed":
+            if not isinstance(credentials, DoubaoKeys):
+                raise TypeError("seed 用服务端环境变量里的语音 key 和方舟 key")
+            if turn_mode != "natural":
+                raise ValueError("seed 只支持自然对话")
+            llm = SeedRealtimeLLMService(keys=credentials, instructions=instructions, voice=voice, timeline=timeline)
+            return VoiceSetup(RealtimeVoice(llm), _seed_user_params(), _seed_hold(llm))

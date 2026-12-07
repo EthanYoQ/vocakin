@@ -449,8 +449,9 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         persona = personas().get(child.persona_id or "")
         if not persona:
             raise HTTPException(409, "还没有选伙伴，先去选一个吧")
-        # 豆包原型用服务端环境变量里的 key，孩子档案里不用有 key
-        if child.provider != "doubao" and not child.api_key_encrypted:
+        # 豆包两条线路用服务端环境变量里的 key，孩子档案里不用有 key
+        server_keys = child.provider in ("doubao", "seed")
+        if not server_keys and not child.api_key_encrypted:
             raise HTTPException(409, "家长还没有给你配置 API key，请让家长在家长页填写后再来")
         now, tz, quiet = clock(), config.CHILD_TIMEZONE, child.quiet_hours
         if quiet and in_quiet_hours(quiet, now, tz):
@@ -461,7 +462,9 @@ def create_app(settings: config.Settings, *, learning: LearningLoop | None = Non
         # 聊到深夜时段开始也按到点收尾
         if quiet:
             left = min(left, seconds_until_quiet(quiet, now, tz))
-        if child.provider == "doubao":
+        if child.provider == "seed" and child.turn_mode != "natural":
+            raise HTTPException(409, "豆包实时线路暂时只支持自然对话，请让家长在家长页改成自然对话")
+        if server_keys:
             keys = config.doubao_keys()
             if not keys:
                 raise HTTPException(409, "服务端没有配置豆包的 key")

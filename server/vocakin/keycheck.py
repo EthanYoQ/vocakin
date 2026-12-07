@@ -13,6 +13,7 @@ CHECK_REQUESTS: dict[Provider, tuple[str, str, str]] = {
     "gemini": ("https://generativelanguage.googleapis.com/v1beta/models", "x-goog-api-key", ""),
     # 豆包原型的会话用服务端环境变量里的 key，这里只能测家长填的方舟 key
     "doubao": ("https://ark.cn-beijing.volces.com/api/v3/models", "Authorization", "Bearer "),
+    "seed": ("https://ark.cn-beijing.volces.com/api/v3/models", "Authorization", "Bearer "),
 }
 
 
