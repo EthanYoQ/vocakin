@@ -167,7 +167,7 @@ uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --transp
 
 ### 教学评测
 
-`server/tools/teaching_eval.py` 复用语音探针的零件，按等级让模拟孩子和真实的实时模型聊一场，用代码算伙伴的教学行为（设计见 [docs/pedagogy.md](docs/pedagogy.md) 第 4 节）。每个等级一套固定台词：L1 只答单词、夹一句中文；L2 是带典型错误的简单句；L3 是带一处错误的小叙述。每场用全新的数据目录，家长先设好等级，会后等分析出结果。同样会真实调用 OpenAI。
+`server/tools/teaching_eval.py` 复用语音探针的零件，按等级让模拟孩子和真实的实时模型聊一场，用代码算伙伴的教学行为（设计见 [docs/pedagogy.md](docs/pedagogy.md) 第 4 节）。每个等级一套固定台词：L1 只答单词、夹一句中文；L2 是带典型错误的简单句；L3 是带一处错误的小叙述。每场用全新的数据目录，家长先设好等级，会后等分析出结果（会后分析只走 OpenAI，豆包线路不等）。默认走 OpenAI 实时；`--provider doubao` 或 `seed` 走豆包两条线路，用 `.env` 里的火山 key，孩子录音在 `<work-dir>/audio` 已有时不需要 OpenAI。`--server-dir <旧提交的 git worktree>/server` 用另一份代码起服务端，同一线路上跑基线对比。
 
 ```bash
 cd server
@@ -176,7 +176,15 @@ uv run python tools/teaching_eval.py --work-dir <同上> --level L2 --runs 1
 uv run python tools/teaching_eval.py --summarize <同上>   # 只重新汇总，不联网
 ```
 
-按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时对齐会错位，看单场结果时留意。
+伙伴是"文本模型 + 指令"的线路（豆包三段式）可以只测文字：`server/tools/teaching_text_eval.py` 把同一套台词当文字发给方舟 doubao-seed-2-0-mini 或 DeepSeek，几分钟跑几十场，没有识别丢字，适合比较指令改动。测不了 OpenAI 实时和豆包实时这两种语音到语音的模型，结论要在那两条线路上再确认。
+
+```bash
+uv run python tools/teaching_text_eval.py --model ark --runs 20 --out <结果.json>
+uv run python tools/teaching_text_eval.py --model deepseek --server-dir <旧提交 worktree>/server --out <基线.json>
+uv run python tools/teaching_text_eval.py --summarize <结果.json>
+```
+
+按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例、超过本级句长上限（`levels.json` 的 `max_words`，不算 We say 那句）的句子占比，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时已并回一轮；豆包线路偶尔整句识别不出（多是 "Yes." 这类单词），伙伴不回话，评测记一次漏接接着往下说，那一场后面的对齐会错一位。
 
 ## 基座与致谢
 

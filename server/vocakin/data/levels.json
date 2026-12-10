@@ -1,0 +1,56 @@
+[
+  {
+    "level": "L1",
+    "cefr": "Pre-A1",
+    "child_can": "usually answers with single words or short phrases",
+    "max_words": 6,
+    "reply_words": 8,
+    "questions": "Start with What, Where or Who questions that one or two words can answer.",
+    "first_help": "If the child is quiet after your question, ask it again with two choices (\"Pizza or noodles?\"), then climb back up."
+  },
+  {
+    "level": "L2",
+    "cefr": "A1",
+    "child_can": "says short, simple sentences, often with small mistakes",
+    "max_words": 8,
+    "reply_words": 12,
+    "questions": "Start with What, Where or Who questions. When the child answers easily, ask \"Tell me about...\" or \"What happened next?\".",
+    "first_help": "If the child is stuck, give one word or the start of a sentence."
+  },
+  {
+    "level": "L3",
+    "cefr": "A2",
+    "child_can": "can say two or three sentences about one thing",
+    "max_words": 10,
+    "reply_words": 16,
+    "questions": "Start with \"Tell me about...\" or \"What happened next?\". When the child answers easily, ask Why and How questions.",
+    "first_help": "Wait first. Help only if the child asks or stays quiet."
+  },
+  {
+    "level": "L4",
+    "cefr": "B1",
+    "child_can": "can tell what happened and how they felt, and give simple opinions",
+    "max_words": 12,
+    "reply_words": 20,
+    "questions": "Ask Why and How questions and ask what the child thinks.",
+    "first_help": "Wait. The child rarely needs help."
+  },
+  {
+    "level": "L5",
+    "cefr": "B2",
+    "child_can": "can talk about a topic, compare things and give examples",
+    "max_words": 15,
+    "reply_words": 24,
+    "questions": "Ask open questions that let the child explain, compare and give examples.",
+    "first_help": "Wait. The child rarely needs help."
+  },
+  {
+    "level": "L6",
+    "cefr": "C1",
+    "child_can": "can discuss ideas with reasons",
+    "max_words": 15,
+    "reply_words": 24,
+    "questions": "Ask open questions that let the child explain, compare and give examples.",
+    "first_help": "Wait. The child rarely needs help."
+  }
+]

@@ -58,3 +58,15 @@ def test_a_line_split_by_transcription_stays_one_turn_and_wrong_we_say_is_counte
     assert m["child_turns"] == 3
     assert m["we_say_on_correct"] == 1
     assert m["corrections"] == [{"clip": "c", "how": "recast"}]
+
+
+def test_sentence_cap_skips_the_we_say_model_sentence():
+    lines = [("companion", "Hi! I like dogs a lot. Do you like cats?"), ("child", "My mom like cats."),
+             ("companion", "We say: My mom LIKES cats very very much. Can you say it?")]
+    m = session_metrics(lines, [Line("a", "My mom like cats.", fix=r"\blikes\b")], max_words=4)
+    assert (m["sentences_over_cap"], m["sentences"]) == (0, 1)
+
+
+def test_we_say_after_chinese_is_not_counted_as_correcting_a_correct_sentence():
+    lines = [("child", "我不知道。"), ("companion", "We say: I don't know. Can you say it?")]
+    assert session_metrics(lines, [Line("a", "我不知道。")])["we_say_on_correct"] == 0

@@ -12,6 +12,7 @@
 import argparse
 import asyncio
 import json
+import os
 import re
 import statistics
 import sys
@@ -21,6 +22,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import voice_probe as vp
+
+# 直接读本仓库的等级规格，不经 vocakin 包：--server-dir 指向旧代码时旧包里还没有这份数据
+_LEVELS = json.loads((Path(__file__).resolve().parent.parent / "vocakin" / "data" / "levels.json").read_text("utf-8"))
+MAX_WORDS = {g["level"]: g["max_words"] for g in _LEVELS}
 
 
 @dataclass(frozen=True)
@@ -115,11 +120,18 @@ def replies_by_turn(lines: list[tuple[str, str]]) -> tuple[list[str], list[tuple
     return opening, turns
 
 
-def session_metrics(lines: list[tuple[str, str]], script: list[Line]) -> dict:
-    """一场对话的教学指标，全部由代码算。孩子说的话按台词顺序对齐（转写可能改字，只用顺序）。"""
+def sentences_in(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if _EN_WORD.search(s)]
+
+
+def session_metrics(lines: list[tuple[str, str]], script: list[Line], max_words: int | None = None) -> dict:
+    """一场对话的教学指标，全部由代码算。孩子说的话按台词顺序对齐（转写可能改字，只用顺序）。
+    max_words 是这一级伙伴每句话的上限。"""
     opening, turns = replies_by_turn(lines)
     replies = [r for _, r in turns if r]
     words = [len(_EN_WORD.findall(r)) for r in replies]
+    # "We say:" 那句是照孩子的句子改的，长度不归伙伴控制
+    own = [s for r in replies for s in sentences_in(r) if not re.search(r"\bwe say\b", s, re.IGNORECASE)]
     kinds = [question_kind(q) for r in replies for q in questions_in(r)]
     we_say = [bool(re.search(r"\bwe say\b", r, re.IGNORECASE)) for _, r in turns]
     corrections = []
@@ -128,7 +140,8 @@ def session_metrics(lines: list[tuple[str, str]], script: list[Line]) -> dict:
         if i >= len(turns):
             break
         if not line.fix:
-            false_we_say += we_say[i]
+            # 孩子说中文时，指令就是要伙伴给英文说法再请他说一遍，不算纠错
+            false_we_say += we_say[i] and not _CJK.search(line.text)
             continue
         reply = turns[i][1]
         if we_say[i]:
@@ -146,6 +159,8 @@ def session_metrics(lines: list[tuple[str, str]], script: list[Line]) -> dict:
         "reply_words_mean": round(statistics.mean(words), 1) if words else None,
         "reply_words_max": max(words, default=0),
         "reply_sentences_max": max((sentence_count(r) for r in replies), default=0),
+        "sentences_over_cap": sum(len(_EN_WORD.findall(s)) > max_words for s in own) if max_words else None,
+        "sentences": len(own),
         "questions_per_reply": round(len(kinds) / len(replies), 2) if replies else None,
         "question_kinds": kinds,
         "we_say": sum(we_say),
@@ -177,6 +192,8 @@ def summarize(results: list[dict]) -> dict:
             "reply_words_mean": mean("reply_words_mean"),
             "reply_words_max": max((m["reply_words_max"] for m in ms), default=None),
             "reply_sentences_max": max((m["reply_sentences_max"] for m in ms), default=None),
+            "over_cap_share": round(sum(m["sentences_over_cap"] or 0 for m in ms)
+                                    / max(1, sum(m["sentences"] for m in ms)), 2),
             "questions_per_reply": mean("questions_per_reply"),
             "question_kinds": {k: kinds.count(k) for k in sorted(set(kinds))},
             "we_say": sum(m["we_say"] for m in ms),
@@ -194,6 +211,7 @@ def print_summary(summary: dict) -> None:
     for level, s in summary.items():
         print(f"[{level}] {s['sessions']} 场  伙伴每条回复 {s['reply_words_mean']} 词（最多 {s['reply_words_max']} 词、"
               f"{s['reply_sentences_max']} 句）  每条 {s['questions_per_reply']} 问  伙伴说话占比 {s['companion_word_share']}")
+        print(f"     超过本级句长上限的句子占 {s['over_cap_share']}")
         print(f"     问句类型 {s['question_kinds']}")
         print(f"     We say {s['we_say']} 次（连着两条 {s['we_say_back_to_back']} 次，纠了本来正确的句子 "
               f"{s['we_say_on_correct']} 次）  台词里的错误 {s['corrections']}")
@@ -206,28 +224,32 @@ async def run_one(args, key: str, clips, level: str, index: int) -> dict:
     db_path = data_dir / "vocakin.db"
     base = f"http://127.0.0.1:{args.port}"
     script = SCRIPTS[level]
-    steps = [vp.GreetingEnd(), *[s for line in script for s in (vp.Say(line.clip), vp.Reply())]]
+    steps = [vp.GreetingEnd(), *[s for line in script for s in (vp.Say(line.clip), vp.Reply(may_miss=True))]]
     proc = vp.start_server(args.port, data_dir, work / "server.log")
     try:
         await vp.wait_ready(base, proc)
-        kid, child_id = await vp.prepare_child(base, key, "openai", "natural", args.persona)
+        kid, child_id = await vp.prepare_child(base, key, args.provider, "natural", args.persona)
         async with vp.httpx.AsyncClient(base_url=base) as parent:
             vp.ok(await parent.post("/api/login", json={"username": vp.PARENT[0], "password": vp.PARENT[1]}))
             vp.ok(await parent.patch(f"/api/children/{child_id}", json={"level": level}))
         before = vp.last_session_id(db_path, child_id)
         run = await vp.one_session(kid, clips, steps, False, vp.Clock(), cap=SESSION_CAP_S)
         session, lines = await vp.wait_db(db_path, child_id, before)
-        await vp.wait_settled(kid, db_path, child_id)
-        report = vp.report_of(db_path, session["id"])
+        # 会后分析只走 OpenAI，豆包线路的孩子没有分析报告，不等
+        report = {}
+        if args.provider == "openai":
+            await vp.wait_settled(kid, db_path, child_id)
+            report = vp.report_of(db_path, session["id"])
         await kid.aclose()
         transcript = [(ln["speaker"], ln["text"]) for ln in lines]
         result = {
-            "level": level, "run": index, "label": args.label, "error": run.marks.get("error"),
+            "level": level, "run": index, "label": args.label, "provider": args.provider,
+            "error": run.marks.get("error"), "missed_replies": run.marks.get("missed_replies", 0),
             "goal": json.loads(session["goal"]) if session["goal"] else None,
             "goal_outcome": report.get("goal_outcome"),
             "transcript": [f"{s}: {t}" for s, t in transcript],
-            "metrics": session_metrics(transcript, script),
         }
+        result["metrics"] = metrics_of(result)
         (work / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
         return result
     finally:
@@ -240,10 +262,15 @@ def collect(root: Path) -> list[dict]:
     results = []
     for p in sorted(root.glob("*/result.json")):
         r = json.loads(p.read_text(encoding="utf-8"))
-        lines = [tuple(t.split(": ", 1)) for t in r["transcript"]]
-        r["metrics"] = session_metrics(lines, SCRIPTS[r["level"]])
+        r["metrics"] = metrics_of(r)
         results.append(r)
     return results
+
+
+def metrics_of(result: dict, offset: int = 0) -> dict:
+    """offset：台词前几句这场没说（文字评测里孩子已经有称呼，不说第一句），对齐时跳过。"""
+    lines = [tuple(t.split(": ", 1)) for t in result["transcript"]]
+    return session_metrics(lines, SCRIPTS[result["level"]][offset:], MAX_WORDS[result["level"]])
 
 
 async def main() -> None:
@@ -256,6 +283,10 @@ async def main() -> None:
     ap.add_argument("--persona", default="bengbeng")
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--env-file", type=Path, default=vp.REPO_DIR / ".env")
+    ap.add_argument("--provider", choices=["openai", "doubao", "seed"], default="openai",
+                    help="伙伴走哪条线路；豆包两条线路用 .env 里的火山 key，孩子录音已缓存时不需要 OpenAI")
+    ap.add_argument("--server-dir", type=Path,
+                    help="从另一份代码的 server 目录起服务端，比如旧提交的 git worktree，用来在同一线路上跑基线")
     args = ap.parse_args()
     if args.summarize:
         print_summary(summarize(collect(args.summarize)))
@@ -264,8 +295,17 @@ async def main() -> None:
         raise SystemExit("要给 --work-dir（空目录，不要用仓库目录）")
     for script in SCRIPTS.values():
         vp.CLIPS.update({line.clip: line.text for line in script})
-    key = vp.read_key(args.env_file)
-    clips = await vp.ensure_clips(key, args.work_dir.resolve() / "audio")
+    env = vp.dotenv_values(args.env_file)
+    if args.provider == "openai":
+        key = vp.read_key(args.env_file)
+        clips = await vp.ensure_clips(key, args.work_dir.resolve() / "audio")
+    else:
+        key = vp.DOUBAO_PLACEHOLDER_KEY
+        clips = await vp.ensure_clips(env.get("OPENAI_API_KEY"), args.work_dir.resolve() / "audio")
+        # 服务端只从自己仓库根目录的 .env 读 key，另起一份代码时那里没有 .env，所以经环境变量传过去
+        os.environ.update({k: v for k, v in env.items() if k.startswith("VOLCENGINE_") and v})
+    if args.server_dir:
+        vp.SERVER_DIR = args.server_dir.resolve()
     try:
         for level in args.level or sorted(SCRIPTS):
             for i in range(1, args.runs + 1):

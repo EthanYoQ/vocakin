@@ -119,7 +119,9 @@ class Silence:
 
 @dataclass(frozen=True)
 class Reply:
-    """等伙伴回复并说完。"""
+    """等伙伴回复并说完。may_miss：没等到回复就记一笔接着往下走，不结束这一场（教学评测用）。"""
+
+    may_miss: bool = False
 
 
 @dataclass(frozen=True)
@@ -490,9 +492,12 @@ async def run_scenario(run: Run, mic: MicTrack, dc, clips: dict[str, np.ndarray]
                     run.marks["ptt_stop"] = run.clock.ms()
             case Silence(seconds):
                 await mic.play(np.zeros(int(RATE * seconds), dtype=np.int16), "silence")
-            case Reply():
+            case Reply(may_miss=may_miss):
                 child_end = run.sent.last_voiced() or run.clock.ms()
                 onset = await wait_until(lambda: run.recv.onset_after(child_end + 20), REPLY_WAIT_S)
+                if onset is None and may_miss:
+                    run.marks["missed_replies"] = run.marks.get("missed_replies", 0) + 1
+                    continue
                 if onset is None:
                     run.marks["error"] = f"孩子说完 {REPLY_WAIT_S} 秒内伙伴没有回复"
                     return
