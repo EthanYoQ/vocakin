@@ -190,6 +190,8 @@ uv run python tools/teaching_text_eval.py --summarize <结果.json>
 uv run python tools/teaching_text_eval.py --model ark --child sim --runs 40 --out <结果.json>
 ```
 
+加 `--coach` 时，伙伴每次回复前按 `vocakin/learning/coach.py` 附逐轮提示（只跟这一次请求，不进对话记录，和线上接线后的做法一样），汇总多出示范提示和句头提示的照做次数、提示那条回复的词数、把提示念出来的泄漏次数和跟读式说法次数。
+
 固定台词模式按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例、超过本级句长上限（`levels.json` 的 `max_words`，不算 We say 那句）的句子占比，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时已并回一轮；豆包线路偶尔整句识别不出（多是 "Yes." 这类单词），伙伴不回话，评测记一次漏接接着往下说，那一场后面的对齐会错一位。
 
 ## 基座与致谢

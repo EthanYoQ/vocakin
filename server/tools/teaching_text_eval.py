@@ -25,6 +25,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--model", choices=["ark", "deepseek"], default="ark")
 ap.add_argument("--server-dir", type=Path, help="从这份代码渲染伙伴指令，默认用当前代码")
 ap.add_argument("--child", choices=["script", "sim"], default="script")
+ap.add_argument("--coach", action="store_true", help="模拟孩子模式下，伙伴每次回复前按 learning/coach.py 附逐轮提示")
 ap.add_argument("--child-model", choices=["ark", "deepseek"], help="模拟孩子用的模型，默认和伙伴不同家")
 ap.add_argument("--runs", type=int, default=20, help="每级几场")
 ap.add_argument("--level", action="append", choices=["L1", "L2", "L3"])
@@ -45,12 +46,14 @@ from sim_child import (
     child_persona,
     child_states,
     child_view,
+    hint_metrics,
     sim_metrics,
     stuck_line,
 )
 from teaching_eval import MAX_WORDS, SCRIPTS, metrics_of, print_summary, summarize
 
 from vocakin.instructions import build_instructions, opening_message
+from vocakin.learning.coach import next_hint
 from vocakin.learning.progress import load_micro_skills
 from vocakin.models import Child, SessionBrief, SkillGoal
 from vocakin.personas import personas
@@ -118,9 +121,12 @@ async def one_sim_session(companion: tuple[AsyncOpenAI, str], kid: tuple[AsyncOp
                           sem: asyncio.Semaphore) -> dict:
     skill_id = SIM_GOALS[level]
     messages = instructions_for(level, skill_id)
+    skill = load_micro_skills()[skill_id] if args.coach else None
+    hinted: list[int] = []
     states = child_states(level, run)
     persona = child_persona(level, run)
     transcript: list[str] = []
+    hints: list[dict] = []
     async with sem:
         for turn in range(TURNS + 2):
             if turn:
@@ -133,11 +139,17 @@ async def one_sim_session(companion: tuple[AsyncOpenAI, str], kid: tuple[AsyncOp
                     said = await ask(*kid, child_view(persona, state, transcript), 80)
                 messages.append({"role": "user", "content": said})
                 transcript.append(f"child: {said}")
-            reply = await ask(*companion, messages, COMPANION_MAX_TOKENS)
+            # 和线上一样：提示只跟着这一次请求，不进对话记录
+            hint = next_hint(skill, [tuple(t.split(": ", 1)) for t in transcript], hinted) if turn else None
+            if hint:
+                hinted.append(turn)
+                hints.append({"turn": turn, "kind": hint.kind})
+            note = [{"role": "system", "content": hint.text}] if hint else []
+            reply = await ask(*companion, messages + note, COMPANION_MAX_TOKENS)
             messages.append({"role": "assistant", "content": reply})
             transcript.append(f"companion: {reply}")
     return {"level": level, "run": run, "child": "sim", "goal": {"kind": "skill", "skill_id": skill_id},
-            "child_states": states, "transcript": transcript}
+            "child_states": states, "coach": args.coach, "hints": hints, "transcript": transcript}
 
 
 def sim_summary(results: list[dict]) -> None:
@@ -159,6 +171,14 @@ def sim_summary(results: list[dict]) -> None:
               f"孩子用上 {share['child_uses']}")
         print(f"     卡住 {stuck} 次，下一句退到二选一 {sum(m['choice_after_stuck'] for m in ms)} 次  "
               f"回复里的汉字 {sum(m['chinese_in_replies'] for m in ms)}")
+        hs = [hint_metrics(r["transcript"], r.get("hints", []), r["goal"]["skill_id"], MAX_WORDS[level])
+              for r in results if r["level"] == level]
+        given = {k: sum(h["hints_given"][k] for h in hs) for k in ("model", "starter")}
+        done = {k: sum(h["hints_done"][k] for h in hs) for k in ("model", "starter")}
+        hw = sorted(w for h in hs for w in h["hinted_words"])
+        print(f"     逐轮提示  示范照做 {done['model']}/{given['model']}  句头照做 {done['starter']}/{given['starter']}  "
+              f"提示那条回复词数中位 {hw[len(hw) // 2] if hw else None}  "
+              f"泄漏 {sum(h['leaks'] for h in hs)}  跟读式说法 {sum(h['drills'] for h in hs)}")
 
 
 async def main() -> None:

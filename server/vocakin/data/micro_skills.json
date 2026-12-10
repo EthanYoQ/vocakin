@@ -26,7 +26,12 @@
     "level": "L1",
     "name_zh": "表达喜欢和不喜欢",
     "example": "I like cats. I don't like math.",
-    "opportunity_en": "Ask \"Do you like ...?\" about food, animals, games or school subjects."
+    "opportunity_en": "Ask \"Do you like ...?\" about food, animals, games or school subjects.",
+    "coach": {
+      "frame": "I like ...",
+      "starter": "I like",
+      "uses": "\\bI (really )?(don'?t |do not )?(like|love)\\b"
+    }
   },
   {
     "id": "L1-05",
@@ -96,7 +101,12 @@
     "level": "L2",
     "name_zh": "说打算",
     "example": "I'm going to watch a movie.",
-    "opportunity_en": "Ask about the child's plans for the weekend or after school."
+    "opportunity_en": "Ask about the child's plans for the weekend or after school.",
+    "coach": {
+      "frame": "I'm going to ...",
+      "starter": "This weekend I'm going to",
+      "uses": "\\b(going to|gonna)\\b|\\b(I|we)(?:'ll| will)\\b"
+    }
   },
   {
     "id": "L3-01",
@@ -124,7 +134,12 @@
     "level": "L3",
     "name_zh": "比较两样东西",
     "example": "Math is harder than English.",
-    "opportunity_en": "Ask \"Which is better?\" about two things the child knows."
+    "opportunity_en": "Ask \"Which is better?\" about two things the child knows.",
+    "coach": {
+      "frame": "... is better than ...",
+      "starter": "I think ... is better than",
+      "uses": "\\b\\w+er than\\b|\\bmore \\w+ than\\b|\\b(is|are|was) (better|worse)\\b"
+    }
   },
   {
     "id": "L3-05",

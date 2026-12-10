@@ -136,6 +136,14 @@ SkillId = str  # 形如 "L2-03"；只在边界解析时校验是否在目录里
 
 
 @dataclass(frozen=True)
+class SkillCoach:
+    """会话中逐轮提示伙伴要用的句型数据（learning/coach.py）。句型不显眼、代码判不准的技能没有这一项。"""
+    frame: str  # 伙伴说自己的事时用的句型，如 "I'm going to ..."
+    starter: str  # 留给孩子接的句头，如 "This weekend I'm going to"
+    uses: str  # 孩子用上了这个句型（正则，不分大小写）
+
+
+@dataclass(frozen=True)
 class MicroSkill:
     id: SkillId
     level: Level
@@ -143,6 +151,7 @@ class MicroSkill:
     example: str
     opportunity_en: str  # 伙伴怎么制造机会，英文，直接写进伙伴指令
     daily_goal: bool = True  # False：只记证据，不当每日目标（比如更像伙伴提问方式的技能）
+    coach: SkillCoach | None = None
 
 
 @dataclass(frozen=True)

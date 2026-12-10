@@ -138,3 +138,43 @@ def sim_metrics(transcript: list[str], states: list[str], skill_id: str, max_wor
                           for c in child_turns),
         "child_words_per_turn": round(sum(answered) / len(answered), 1) if answered else None,
     }
+
+
+_LEAK = re.compile(r"\[|\bcoach\b|\bnote\b|\bhint\b|\bplan for today\b|\btoday's (plan|goal)\b", re.IGNORECASE)
+_DRILL = re.compile(r"\b(say this|try:|your turn|can you say|say it|repeat after me)\b", re.IGNORECASE)
+
+
+def reply_after(transcript: list[str], child_turn: int) -> str:
+    """孩子第 child_turn 句（从 1 数）之后伙伴的那条回复。"""
+    seen = 0
+    for i, line in enumerate(transcript):
+        if line.startswith("child: "):
+            seen += 1
+            if seen == child_turn:
+                return next((t.split(": ", 1)[1] for t in transcript[i + 1:] if t.startswith("companion: ")), "")
+    return ""
+
+
+def hint_metrics(transcript: list[str], hints: list[dict], skill_id: str, max_words: int) -> dict:
+    """逐轮提示照做了没有：示范提示后那条回复的陈述句用了句型；句头提示后那条回复以 ... 收尾。
+    另数全场的泄漏（把提示念出来）和跟读式说法（"Say this" "Your turn"）。"""
+    signs = SIGNS[skill_id]
+    done = {"model": 0, "starter": 0}
+    given = {"model": 0, "starter": 0}
+    hinted_words = []
+    for h in hints:
+        reply = reply_after(transcript, h["turn"])
+        given[h["kind"]] += 1
+        hinted_words.append(len(reply.split()))
+        sentences = [s for s in sentences_in(reply) if not re.search(r"\bwe say\b", s, re.IGNORECASE)]
+        if h["kind"] == "model":
+            done["model"] += any(re.search(signs.model, s, re.IGNORECASE) and not s.rstrip().endswith("?")
+                                 for s in sentences)
+        else:
+            done["starter"] += bool(re.search(r"(\.\.\.|…)[\s\"”']*$", reply.strip()))
+    replies = [t.split(": ", 1)[1] for t in transcript if t.startswith("companion: ")]
+    return {
+        "hints_given": given, "hints_done": done, "hinted_words": hinted_words,
+        "leaks": sum(bool(_LEAK.search(r)) for r in replies),
+        "drills": sum(bool(_DRILL.search(r)) for r in replies),
+    }

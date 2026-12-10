@@ -26,6 +26,7 @@ from ..models import (
     Session,
     SessionReport,
     SkillChange,
+    SkillCoach,
     SkillGoal,
     SkillId,
     SkillStanding,
@@ -53,7 +54,7 @@ _CJK = re.compile(r"[一-鿿]")
 @cache
 def load_micro_skills(path: Path = MICRO_SKILLS_PATH) -> dict[SkillId, MicroSkill]:
     rows = json.loads(path.read_text(encoding="utf-8"))
-    return {r["id"]: MicroSkill(**r) for r in rows}
+    return {r["id"]: MicroSkill(**{**r, "coach": SkillCoach(**r["coach"]) if "coach" in r else None}) for r in rows}
 
 
 def goal_key(goal: Goal) -> str:
