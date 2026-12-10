@@ -4,7 +4,8 @@
     "level": "L1",
     "name_zh": "Yes/No 后多说一个词",
     "example": "Yes, pizza!",
-    "opportunity_en": "Ask either-or questions (\"Pizza or noodles?\") so the child can answer with one more word than yes or no."
+    "opportunity_en": "Ask either-or questions (\"Pizza or noodles?\") so the child can answer with one more word than yes or no.",
+    "daily_goal": false
   },
   {
     "id": "L1-02",

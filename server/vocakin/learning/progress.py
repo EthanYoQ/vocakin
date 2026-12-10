@@ -37,7 +37,7 @@ MICRO_SKILLS_PATH = PACKAGE_DIR / "data" / "micro_skills.json"
 
 REVIEW_INTERVALS_DAYS = (2, 4, 7)  # 新建后 2 天到期；独立说出一次后隔 4 天；需要提示就回到 2 天
 REVIEW_WINS_TO_RETIRE = 2
-GOAL_NO_CHANCE_LIMIT = 3  # 同一个目标连续 3 次没机会用到就换一个
+GOAL_MISS_LIMIT = 3  # 同一个目标连续 3 次没说出来（没机会或给了机会没说）就换一个
 CHECKIN_SPEAKING_MS = 180_000  # 达标：当天开口累计 3 分钟，或 5 轮
 CHECKIN_TURNS = 5
 HOOK_MAX_AGE_DAYS = 7
@@ -57,7 +57,7 @@ def load_micro_skills(path: Path = MICRO_SKILLS_PATH) -> dict[SkillId, MicroSkil
 
 
 def goal_key(goal: Goal) -> str:
-    """"连续 3 次没机会"按这个键计数。"""
+    """"连续 3 次没说出来"按这个键计数。"""
     match goal:
         case SkillGoal(skill_id):
             return f"skill:{skill_id}"
@@ -76,6 +76,9 @@ def review_key(expression: str) -> str:
 def catalog_level(level: Level) -> Level:
     """目录只有 L1–L3。L4–L6 的孩子按 L3 目录选目标，是确定行为。"""
     return level if level in ("L1", "L2", "L3") else "L3"
+
+
+_NEXT_CATALOG_LEVEL: dict[Level, Level | None] = {"L1": "L2", "L2": "L3", "L3": None}
 
 
 def _ordered(reports: Sequence[SessionReport]) -> list[SessionReport]:
@@ -133,9 +136,9 @@ def review_queue(reports: Sequence[SessionReport]) -> dict[str, ReviewItem]:
 
 
 def _blocked(key: str, recent: Sequence[tuple[Goal, GoalOutcome | None]]) -> bool:
-    head = recent[:GOAL_NO_CHANCE_LIMIT]
-    return len(head) == GOAL_NO_CHANCE_LIMIT and all(
-        goal_key(g) == key and outcome == "no_opportunity" for g, outcome in head
+    head = recent[:GOAL_MISS_LIMIT]
+    return len(head) == GOAL_MISS_LIMIT and all(
+        goal_key(g) == key and outcome in ("no_opportunity", "not_produced") for g, outcome in head
     )
 
 
@@ -144,18 +147,25 @@ def choose_goal(
     reviews: Mapping[str, ReviewItem], standings: Mapping[SkillId, SkillStanding],
     recent: Sequence[tuple[Goal, GoalOutcome | None]], today: date,
 ) -> Goal:
-    """design.md 5.3：到期复测优先，其次本级第一个没掌握的技能；连续 3 次没机会的目标跳过。
-    本级全部掌握时选最久没有证据的技能（自动升级放到下一版）。recent 最近的在前。"""
+    """design.md 5.3 与 pedagogy.md 2.2。候选依次是：到期复测、本级没掌握的技能、下一级没掌握的技能
+    （本级都练过或都卡住时够一够）、本级最久没有证据的技能。连续 3 次没说出来的目标跳过。
+    recent 最近的在前。"""
     if needs_placement:
         return PlacementGoal()
     due = sorted((r for r in reviews.values() if not r.retired and r.due_on <= today),
                  key=lambda r: (r.due_on, r.created_on, r.review_key))
-    skills = [s for s in catalog.values() if s.level == catalog_level(level)]
-    unmastered = [s for s in skills if not (standings.get(s.id) and standings[s.id].mastered)]
-    if not unmastered:
-        unmastered = sorted(skills, key=lambda s: (standings[s.id].last_day if s.id in standings else date.min))
+
+    def goals_at(lvl: Level | None) -> list[MicroSkill]:
+        return [s for s in catalog.values() if s.level == lvl and s.daily_goal]
+
+    def unmastered(skills: list[MicroSkill]) -> list[MicroSkill]:
+        return [s for s in skills if not (standings.get(s.id) and standings[s.id].mastered)]
+
+    here = goals_at(catalog_level(level))
+    stale = sorted(here, key=lambda s: standings[s.id].last_day if s.id in standings else date.min)
     candidates: list[Goal] = [ReviewGoal(r.review_key, r.expression, r.skill_id) for r in due]
-    candidates += [SkillGoal(s.id) for s in unmastered]
+    candidates += [SkillGoal(s.id) for s in
+                   unmastered(here) + unmastered(goals_at(_NEXT_CATALOG_LEVEL[catalog_level(level)])) + stale]
     for goal in candidates:
         if not _blocked(goal_key(goal), recent):
             return goal
@@ -262,7 +272,7 @@ def weekly_report(
               if not r.retired and r.skill_id in catalog and r.due_on <= next_week[1]]
     focus += [sid for sid, st in after.items() if sid in catalog and st.latest in ("prompted", "modelled")]
     focus += [s.id for s in catalog.values()
-              if s.level == catalog_level(level) and not (s.id in after and after[s.id].mastered)]
+              if s.level == catalog_level(level) and s.daily_goal and not (s.id in after and after[s.id].mastered)]
     next_focus = tuple(dict.fromkeys(focus))[:2]
 
     days = day_practices(week_sessions, tz)

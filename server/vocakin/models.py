@@ -142,6 +142,7 @@ class MicroSkill:
     name_zh: str
     example: str
     opportunity_en: str  # 伙伴怎么制造机会，英文，直接写进伙伴指令
+    daily_goal: bool = True  # False：只记证据，不当每日目标（比如更像伙伴提问方式的技能）
 
 
 @dataclass(frozen=True)

@@ -166,6 +166,33 @@ def test_choose_goal_skips_mastered_and_three_times_no_opportunity():
     assert choose_goal(recent=no_chance[:2] + [(SkillGoal("L2-02"), "prompted")], **args) == SkillGoal("L2-02")
 
 
+def test_choose_goal_moves_on_after_three_sessions_without_the_goal():
+    """线上 18 次目标全是 L1-01：给了机会孩子没说（not_produced）不算没机会，就一直选它。"""
+    args = dict(level="L2", needs_placement=False, catalog=CATALOG, reviews={}, today=d(12, 5), standings={})
+    missed = [(SkillGoal("L2-01"), "not_produced"), (SkillGoal("L2-01"), "no_opportunity"),
+              (SkillGoal("L2-01"), "not_produced")]
+    assert choose_goal(recent=missed, **args) == SkillGoal("L2-02")
+
+
+def test_choose_goal_reaches_up_a_level_when_this_level_is_done_or_stuck():
+    l1 = [s.id for s in CATALOG.values() if s.level == "L1" and s.daily_goal]
+    mastered = skill_standings([report(d(12, i), evidence=[(sid, "independent") for sid in l1]) for i in (1, 2)])
+    args = dict(level="L1", needs_placement=False, catalog=CATALOG, reviews={}, today=d(12, 5))
+    assert choose_goal(standings=mastered, recent=[], **args) == SkillGoal("L2-01")
+    # 本级只剩一条没掌握且已卡住 3 次：不再回落到它，去够下一级
+    almost = skill_standings([report(d(12, i), evidence=[(sid, "independent") for sid in l1[1:]]) for i in (1, 2)])
+    stuck = [(SkillGoal(l1[0]), "not_produced")] * 3
+    assert choose_goal(standings=almost, recent=stuck, **args) == SkillGoal("L2-01")
+
+
+def test_skills_that_are_not_daily_goals_are_never_chosen_but_still_count_as_evidence():
+    assert not CATALOG["L1-01"].daily_goal
+    goal = choose_goal(level="L1", needs_placement=False, catalog=CATALOG, reviews={}, standings={}, recent=[],
+                       today=d(12, 5))
+    assert goal == SkillGoal("L1-02")
+    assert skill_standings([report(d(12, 1), evidence=[("L1-01", "independent")])])["L1-01"].latest == "independent"
+
+
 def test_choose_goal_high_levels_use_l3_catalog():
     goal = choose_goal(level="L5", needs_placement=False, catalog=CATALOG, reviews={}, standings={}, recent=[],
                        today=d(12, 5))

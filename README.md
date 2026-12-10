@@ -165,6 +165,19 @@ uv run python tools/voice_probe.py --work-dir <同上> --scenario plain --transp
 
 `--reanalyze <runs 目录>` 用已有的 `events.json` 和 `metrics.json` 离线重算这些指标，不联网。
 
+### 教学评测
+
+`server/tools/teaching_eval.py` 复用语音探针的零件，按等级让模拟孩子和真实的实时模型聊一场，用代码算伙伴的教学行为（设计见 [docs/pedagogy.md](docs/pedagogy.md) 第 4 节）。每个等级一套固定台词：L1 只答单词、夹一句中文；L2 是带典型错误的简单句；L3 是带一处错误的小叙述。每场用全新的数据目录，家长先设好等级，会后等分析出结果。同样会真实调用 OpenAI。
+
+```bash
+cd server
+uv run python tools/teaching_eval.py --work-dir <仓库外的临时目录> --label baseline --runs 3
+uv run python tools/teaching_eval.py --work-dir <同上> --level L2 --runs 1
+uv run python tools/teaching_eval.py --summarize <同上>   # 只重新汇总，不联网
+```
+
+按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时对齐会错位，看单场结果时留意。
+
 ## 基座与致谢
 
 - [pipecat](https://github.com/pipecat-ai/pipecat)（BSD 2-Clause License，Copyright (c) 2024–2026, Daily）：语音管线、SmallWebRTC 传输、OpenAI Realtime 与 Gemini Live 服务。以依赖方式使用 `pipecat-ai==1.17.0`。
