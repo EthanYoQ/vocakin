@@ -184,7 +184,13 @@ uv run python tools/teaching_text_eval.py --model deepseek --server-dir <旧提�
 uv run python tools/teaching_text_eval.py --summarize <结果.json>
 ```
 
-按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例、超过本级句长上限（`levels.json` 的 `max_words`，不算 We say 那句）的句子占比，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时已并回一轮；豆包线路偶尔整句识别不出（多是 "Yes." 这类单词），伙伴不回话，评测记一次漏接接着往下说，那一场后面的对齐会错一位。
+`--child sim` 换成会接话的模拟孩子：孩子由另一家模型扮演（`--child-model`，默认和伙伴不同家），只看到等级人设和对话，每轮卡住、说中文、犯语法错由代码按场次掷骰子，新旧指令两组遇到的骰子一样（`server/tools/sim_child.py`）。当天目标固定为句型显眼的 L1-04、L2-08、L3-04，汇总伙伴给机会的问句、用目标句型说自己的事、给句头，孩子用上句型，以及孩子卡住后是否退到二选一。
+
+```bash
+uv run python tools/teaching_text_eval.py --model ark --child sim --runs 40 --out <结果.json>
+```
+
+固定台词模式按等级汇总：伙伴每条回复的词数和句数、每条几个问句、问句类型（二选一、yes/no、wh、tell me、why/how、请孩子跟说）、We say 次数和是否连着两条、对台词里每处错误是 We say、顺带重述还是没管、伙伴说话占全部英文词的比例、超过本级句长上限（`levels.json` 的 `max_words`，不算 We say 那句）的句子占比，以及会后分析判定的当天目标结果（这一项由分析模型判，其余由代码算）。每场的对话和指标在 `<work-dir>/<等级>_<序号>/result.json`，汇总在 `summary.json`。孩子说的话按台词顺序和伙伴的回复对齐，转写把一句拆成两行时已并回一轮；豆包线路偶尔整句识别不出（多是 "Yes." 这类单词），伙伴不回话，评测记一次漏接接着往下说，那一场后面的对齐会错一位。
 
 ## 基座与致谢
 

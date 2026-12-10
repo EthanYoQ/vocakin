@@ -6,6 +6,10 @@
   uv run python tools/teaching_text_eval.py --model ark --out <结果.json>
   uv run python tools/teaching_text_eval.py --model ark --server-dir <旧提交 worktree>/server --out <基线.json>
   uv run python tools/teaching_text_eval.py --summarize <结果.json>
+  uv run python tools/teaching_text_eval.py --model ark --child sim --out <结果.json>   孩子由另一个模型扮演
+
+--child sim：孩子不念固定台词，由 --child-model（默认是另一家模型）按等级扮演、会接伙伴的话，
+看伙伴有没有给出当天句型的机会、自己示范、给句头，卡住时有没有退到二选一（tools/sim_child.py）。
 
 --server-dir 让指令从另一份代码渲染（比如旧提交的 git worktree），同一个模型上对比新旧指令。
 """
@@ -20,6 +24,8 @@ TOOLS_DIR = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", choices=["ark", "deepseek"], default="ark")
 ap.add_argument("--server-dir", type=Path, help="从这份代码渲染伙伴指令，默认用当前代码")
+ap.add_argument("--child", choices=["script", "sim"], default="script")
+ap.add_argument("--child-model", choices=["ark", "deepseek"], help="模拟孩子用的模型，默认和伙伴不同家")
 ap.add_argument("--runs", type=int, default=20, help="每级几场")
 ap.add_argument("--level", action="append", choices=["L1", "L2", "L3"])
 ap.add_argument("--out", type=Path)
@@ -32,7 +38,17 @@ sys.path.insert(1, str(TOOLS_DIR))
 
 from dotenv import dotenv_values
 from openai import AsyncOpenAI
-from teaching_eval import SCRIPTS, metrics_of, print_summary, summarize
+from sim_child import (
+    BYE,
+    SIM_GOALS,
+    TURNS,
+    child_persona,
+    child_states,
+    child_view,
+    sim_metrics,
+    stuck_line,
+)
+from teaching_eval import MAX_WORDS, SCRIPTS, metrics_of, print_summary, summarize
 
 from vocakin.instructions import build_instructions, opening_message
 from vocakin.learning.progress import load_micro_skills
@@ -47,6 +63,16 @@ MODELS = {
     "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com", "deepseek-flash"),
 }
 CONCURRENCY = 6
+COMPANION_MAX_TOKENS = 300  # 模拟评测里挡住偶发的上千词失控回复，免得一场拉偏均值
+
+
+def instructions_for(level: str, skill_id: str) -> list[dict]:
+    """伙伴指令和开场消息，和豆包三段式线上发给文本模型的一样。"""
+    brief = SessionBrief(goal=SkillGoal(skill_id), memories=(), hook=None, resume=(), first_today=True)
+    child = child_at(level)
+    return [{"role": "system", "content": build_instructions(child, personas()["bengbeng"], brief,
+                                                             load_micro_skills())},
+            {"role": "user", "content": opening_message(brief, child)}]
 
 
 def child_at(level: str) -> Child:
@@ -56,12 +82,16 @@ def child_at(level: str) -> Child:
                  daily_minutes_limit=30, turn_mode="natural", call_name="Tommy")
 
 
+def client_for(name: str) -> tuple[AsyncOpenAI, str]:
+    key_name, base_url, model = MODELS[name]
+    key = dotenv_values(args.env_file).get(key_name)
+    if not key:
+        raise SystemExit(f".env 里没有 {key_name}")
+    return AsyncOpenAI(api_key=key.strip(), base_url=base_url, max_retries=2), model
+
+
 async def one_session(client: AsyncOpenAI, model: str, level: str, run: int, sem: asyncio.Semaphore) -> dict:
-    child = child_at(level)
-    brief = SessionBrief(goal=SkillGoal(GOALS[level]), memories=(), hook=None, resume=(), first_today=True)
-    messages = [{"role": "system", "content": build_instructions(child, personas()["bengbeng"], brief,
-                                                                 load_micro_skills())},
-                {"role": "user", "content": opening_message(brief, child)}]
+    messages = instructions_for(level, GOALS[level])
     transcript = []
     lines = SCRIPTS[level][1:]  # 第一句是告诉伙伴怎么称呼，这里孩子已经有称呼
     async with sem:
@@ -78,19 +108,79 @@ async def one_session(client: AsyncOpenAI, model: str, level: str, run: int, sem
             "transcript": transcript}
 
 
+async def ask(client: AsyncOpenAI, model: str, messages: list[dict], max_tokens: int) -> str:
+    resp = await client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens,
+                                                extra_body={"thinking": {"type": "disabled"}})
+    return (resp.choices[0].message.content or "").strip()
+
+
+async def one_sim_session(companion: tuple[AsyncOpenAI, str], kid: tuple[AsyncOpenAI, str], level: str, run: int,
+                          sem: asyncio.Semaphore) -> dict:
+    skill_id = SIM_GOALS[level]
+    messages = instructions_for(level, skill_id)
+    states = child_states(level, run)
+    persona = child_persona(level, run)
+    transcript: list[str] = []
+    async with sem:
+        for turn in range(TURNS + 2):
+            if turn:
+                state = states[turn - 1] if turn <= TURNS else "bye"
+                if state == "bye":
+                    said = BYE
+                elif state == "stuck":
+                    said = stuck_line(level, run, turn - 1)
+                else:
+                    said = await ask(*kid, child_view(persona, state, transcript), 80)
+                messages.append({"role": "user", "content": said})
+                transcript.append(f"child: {said}")
+            reply = await ask(*companion, messages, COMPANION_MAX_TOKENS)
+            messages.append({"role": "assistant", "content": reply})
+            transcript.append(f"companion: {reply}")
+    return {"level": level, "run": run, "child": "sim", "goal": {"kind": "skill", "skill_id": skill_id},
+            "child_states": states, "transcript": transcript}
+
+
+def sim_summary(results: list[dict]) -> None:
+    keys = ("offers", "modeled", "starters", "child_uses")
+    for level in sorted({r["level"] for r in results}):
+        ms = [sim_metrics(r["transcript"], r["child_states"], r["goal"]["skill_id"], MAX_WORDS[level])
+              for r in results if r["level"] == level]
+        n = len(ms)
+        per = {k: round(sum(m[k] for m in ms) / n, 2) for k in keys}
+        share = {k: round(sum(m[k] > 0 for m in ms) / n, 2) for k in keys}
+        words = sorted(m["reply_words_mean"] for m in ms if m["reply_words_mean"] is not None)
+        stuck = sum(m["stuck"] for m in ms)
+        print(f"[{level}] {n} 场  目标 {SIM_GOALS[level]}  伙伴每条回复词数中位 {words[len(words) // 2]}  "
+              f"超句长上限 {round(sum(m['sentences_over_cap'] for m in ms) / max(1, sum(m['sentences'] for m in ms)), 2)}  "
+              f"孩子每轮 {round(sum(m['child_words_per_turn'] or 0 for m in ms) / n, 1)} 词")
+        print(f"     每场平均  给机会 {per['offers']}  自己示范 {per['modeled']}  给句头 {per['starters']}  "
+              f"孩子用上 {per['child_uses']}")
+        print(f"     至少一次的场次占比  给机会 {share['offers']}  示范 {share['modeled']}  句头 {share['starters']}  "
+              f"孩子用上 {share['child_uses']}")
+        print(f"     卡住 {stuck} 次，下一句退到二选一 {sum(m['choice_after_stuck'] for m in ms)} 次  "
+              f"回复里的汉字 {sum(m['chinese_in_replies'] for m in ms)}")
+
+
 async def main() -> None:
     if args.summarize:
         results = json.loads(args.summarize.read_text(encoding="utf-8"))
+        if results and results[0].get("child") == "sim":
+            sim_summary(results)
+            return
         print_summary(summarize([{**r, "metrics": metrics_of(r, offset=1)} for r in results]))
         return
     if not args.out:
         raise SystemExit("要给 --out")
-    key_name, base_url, model = MODELS[args.model]
-    key = dotenv_values(args.env_file).get(key_name)
-    if not key:
-        raise SystemExit(f".env 里没有 {key_name}")
-    client = AsyncOpenAI(api_key=key.strip(), base_url=base_url, max_retries=2)
+    client, model = client_for(args.model)
     sem = asyncio.Semaphore(CONCURRENCY)
+    if args.child == "sim":
+        kid = client_for(args.child_model or ("deepseek" if args.model == "ark" else "ark"))
+        jobs = [one_sim_session((client, model), kid, lv, i, sem)
+                for lv in args.level or SIM_GOALS for i in range(1, args.runs + 1)]
+        results = await asyncio.gather(*jobs)
+        args.out.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+        sim_summary(results)
+        return
     jobs = [one_session(client, model, lv, i, sem) for lv in args.level or GOALS for i in range(1, args.runs + 1)]
     results = await asyncio.gather(*jobs)
     args.out.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
