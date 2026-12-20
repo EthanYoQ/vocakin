@@ -2,7 +2,7 @@
 
 给孩子用的英语口语陪练网页。伙伴像一个会说英语、有记忆的朋友，用 OpenAI Realtime 或 Gemini Live 的实时语音直接对话，孩子随时可以打断。浏览器只连我们自己的服务器，模型 API key 只存在服务端，由家长在家长页按孩子配置。
 
-产品与技术设计见 [docs/design.md](docs/design.md)。当前完成到 S1 语音原型和 S2 账户与 key。
+产品与技术设计见 [docs/design.md](docs/design.md)。界面视觉规范（颜色、字体、圆角、动效、组件 token）见根目录 [DESIGN.md](DESIGN.md)，改界面前先读，改了样式同步更新它。当前完成到 S1 语音原型和 S2 账户与 key。
 
 ## 目录结构
 
